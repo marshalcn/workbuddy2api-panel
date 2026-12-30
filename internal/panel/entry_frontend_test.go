@@ -773,3 +773,323 @@ const payload = (over = {}) => ({
 		t.Fatalf("entry keys frontend test failed: %v\n%s", err, out)
 	}
 }
+
+// #15 静态契约：模型规则按当前域作用编辑、废弃 bare_realm 只读、告警/错误容器存在。
+func TestEntryModelScopeFrontendStaticContract(t *testing.T) {
+	indexBytes, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := string(indexBytes)
+	for _, must := range []string{
+		`id="entryModelRulesBox"`, `id="entryModelHidden"`, `id="entryModelAllowed"`,
+		`id="entryModelAliases"`, `id="entryModelRoutes"`,
+		`id="entryModelEffortDefaults"`, `id="entryModelSessionTTL"`,
+		`id="entryModelRulesWarnings"`, `id="entryModelRulesError"`,
+		`id="entryBareRealmNote"`, `name="models_bare_realm" disabled`,
+		`models.bare_realm`, `已废弃`,
+	} {
+		if !strings.Contains(index, must) {
+			t.Errorf("index.html 缺少模型域作用域契约 %q", must)
+		}
+	}
+	entryJS, err := os.ReadFile("entry.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := string(entryJS)
+	for _, must := range []string{
+		`model_rules_config?realm=`, `model_rules_config`, `thinking_model_defaults`,
+		`session_model_ttl`, `override_catalog`, `entryModelRulesWarnings`,
+		`entryModelRulesError`, `refreshEntryModelRules`, `saveEntryModelRules`,
+	} {
+		if !strings.Contains(es, must) {
+			t.Errorf("entry.js 缺少模型规则域作用域逻辑 %q", must)
+		}
+	}
+	appJS, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := string(appJS)
+	for _, must := range []string{
+		`function mdNormalizeModel`, `mq.set('realm', mr)`,
+		`name === 'models_bare_realm'`, `bareEl.disabled = true`,
+		`data-model-realm`, `data-test-realm`,
+	} {
+		if !strings.Contains(as, must) {
+			t.Errorf("app.js 缺少当前域裸名/废弃字段契约 %q", must)
+		}
+	}
+}
+
+// #15 行为：模型页只显示当前域裸名；行内开关/测速按当前域作用域提交；探测键关联正常。
+func TestEntryModelBareDisplayFrontendBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node 不可用")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const src = fs.readFileSync('app.js', 'utf8');
+const start = src.indexOf('function mdNormalizeModel');
+const end = src.indexOf('function renderModels');
+assert.ok(start >= 0 && end > start, '找不到模型裸名切片');
+const slice = src.slice(start, end);
+const ctx = {
+  console,
+  mdLocks: [], mdRecent: [], mdProbes: {}, mdUsageCost: {}, mdTestResults: {},
+  BUSY_WORDS: { busy: '繁忙', congested: '拥堵', unavailable: '不可用' },
+  esc: s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+  outCell: () => '<td class="out"></td>',
+  rateCell: () => '<td class="rate"></td>',
+};
+vm.createContext(ctx);
+vm.runInContext(slice, ctx);
+
+const cn = ctx.mdNormalizeModel({ id: 'cn:glm-5.2', realm: 'cn', name: 'GLM-5.2', supported_efforts: ['high'] });
+assert.strictEqual(cn.id, 'glm-5.2', 'cn 模型应转为裸名');
+assert.strictEqual(cn._realm, 'cn');
+assert.strictEqual(cn.realm, 'cn');
+assert.strictEqual(ctx.mdMatch(cn, { q: '', realm: 'cn' }), true);
+assert.strictEqual(ctx.mdMatch(cn, { q: '', realm: 'global' }), false);
+const cnHtml = ctx.mdRowHtml(cn, null);
+assert.ok(cnHtml.includes('data-model-id="glm-5.2"'), '模型行应以裸名作为 id');
+assert.ok(cnHtml.includes('data-model-realm="cn"'), '模型行应带域标记');
+assert.ok(cnHtml.includes('data-effort-id="glm-5.2"'), '档位编辑应使用裸名');
+assert.ok(cnHtml.includes('data-test-id="glm-5.2"'), '测速应使用裸名');
+assert.ok(!cnHtml.includes('cn:glm-5.2'), '展示/行内容不应再出现 cn: 前缀：' + cnHtml);
+
+const gl = ctx.mdNormalizeModel({ id: 'global:gpt-5.4', name: 'GPT-5.4', paid_variant_of: 'global:gpt-5.4-sg' });
+assert.strictEqual(gl.id, 'gpt-5.4');
+assert.strictEqual(gl._realm, 'global');
+assert.strictEqual(gl.paid_variant_of, 'gpt-5.4-sg', '付费变体引用也应剥前缀');
+assert.strictEqual(ctx.mdMatch(gl, { q: '', realm: 'global' }), true);
+assert.strictEqual(ctx.mdMatch(gl, { q: '', realm: 'cn' }), false);
+// 裸名模型的可用性/降级判断仍按 global 域精确匹配（锁 + 最近事件）。
+const av = ctx.mdAvailabilityOf(gl, [{ realm: 'global', model: 'gpt-5.4', state: 'limited' }], []);
+assert.ok(av && av.cls === 'warn', '裸名模型应命中同域模型锁');
+const avOk = ctx.mdAvailabilityOf(gl, [], [{ model: 'gpt-5.4', realm: 'global', status: 200, output_tokens: 12 }]);
+assert.ok(avOk && avOk.cls === 'ok', '裸名模型应命中同域最近成功事件');
+assert.strictEqual(ctx.mdAvailabilityOf(cn, [], [{ model: 'glm-5.2', realm: 'cn', status: 200 }]), null, 'cn 模型不做 global 可用性判断');
+const glHtml = ctx.mdRowHtml(gl, null);
+assert.ok(glHtml.includes('data-model-id="gpt-5.4"') && !glHtml.includes('global:gpt-5.4'), 'global 模型展示裸名');
+
+(async () => {
+  // 取数：按当前域 query，并把后端返回统一规范为裸名对象。
+  const src2 = fs.readFileSync('app.js', 'utf8');
+  const ls = src2.indexOf('async function loadModels');
+  const le = src2.indexOf('/* mdNormalizeModel');
+  assert.ok(ls >= 0 && le > ls, '找不到 loadModels 切片');
+  const calls = [];
+  const els = {};
+  const call = [];
+  const ctx2 = {
+    console, URLSearchParams,
+    mdAll: [], mdProbes: {}, mdLocks: [], mdRecent: [], mdUsageCost: {}, mdProbeOf: null,
+    esc: s => String(s == null ? '' : s),
+    $: id => (els[id] = els[id] || { innerHTML: '', textContent: '' }),
+    entryCurrentRealm: () => 'cn',
+    renderModels: () => call.push('render'),
+    refreshEffortDowngradeNote: () => {},
+    api: async (p) => {
+      calls.push(p);
+      if (p.indexOf('models') === 0) return { models: [{ id: 'glm-5.2', realm: 'cn', name: 'GLM-5.2' }] };
+      if (p === 'model_probes') return { probes: { 'cn:glm-5.2': { ok: true } } };
+      if (p === 'overview') return { model_locks: [] };
+      if (p.indexOf('request_metrics') === 0) return { recent: [] };
+      return { deepseek_ref_by_model: [] };
+    },
+  };
+  vm.createContext(ctx2);
+  vm.runInContext(src2.slice(ls, le) + '\n' + slice, ctx2);
+  await ctx2.loadModels(false);
+  assert.ok(calls.some(p => p === 'models?realm=cn'), '模型取数应带当前域 realm 参数：' + JSON.stringify(calls));
+  assert.ok(calls.some(p => p === 'request_metrics?realm=cn'), '请求指标应带当前域');
+  assert.ok(calls.some(p => p === 'usage?hours=24&realm=cn'), '用量成本应带当前域');
+  assert.strictEqual(ctx2.mdAll.length, 1);
+  assert.strictEqual(ctx2.mdAll[0].id, 'glm-5.2', 'loadModels 应统一成裸名');
+  assert.strictEqual(ctx2.mdAll[0]._realm, 'cn');
+  assert.ok(ctx2.mdProbeOf(ctx2.mdAll[0]), '探测键应按域关联到裸名模型');
+  assert.ok(!els.mdBody.innerHTML.includes('cn:glm'), '模型表不应出现前缀');
+  console.log('MODEL BARE FRONTEND OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "model-bare-frontend-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "app.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("model bare frontend test failed: %v\n%s", err, out)
+	}
+}
+
+// #15 行为：按当前域读写模型规则；老跨域告警可见；跨域保存错误显式展示且不覆盖旧状态。
+func TestEntryModelRulesFrontendBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node 不可用")
+	}
+	script := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const ids = [
+  'entryModelRulesBox', 'entryModelRulesRealm', 'entryModelRulesNote',
+  'entryModelRulesWarnings', 'entryModelRulesError', 'entryModelRulesSave',
+  'entryModelRulesRefresh', 'entryModelHidden', 'entryModelAllowed',
+  'entryModelAliases', 'entryModelRoutes', 'entryModelEffortDefaults',
+  'entryModelSessionTTL', 'entryBareRealmNote',
+];
+const els = {};
+ids.forEach(id => { els[id] = { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, addEventListener() {} }; });
+const toasts = [];
+const gets = [];
+let postBody = null;
+let postFail = '';
+const apiReplies = {
+  cn: {
+    ok: true, realm: 'cn',
+    rules: {
+      hidden: ['cn-hide'], allowed: ['cn-allow'], aliases: ['a=cn-model'],
+      routes: [{ match: 'r1', target: 't1' }],
+      thinking_model_defaults: { 'glm-5.2': 'high' },
+      session_model_ttl: { 'glm-5.2': '30m' },
+    },
+    warnings: ['旧跨域别名 a=global:g 已忽略'],
+    deprecated_fields: ['models.bare_realm'],
+  },
+  global: {
+    ok: true, realm: 'global',
+    rules: { hidden: ['g-hide'], allowed: [], aliases: [], routes: [], thinking_model_defaults: {}, session_model_ttl: {} },
+    warnings: [],
+    deprecated_fields: [],
+  },
+};
+const root = {
+  console,
+  location: { search: '?realm=cn', pathname: '/panel/', hash: '' },
+  history: { replaceState() {} },
+  localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+  document: {
+    readyState: 'loading',
+    getElementById: id => els[id] || null,
+    addEventListener() {},
+  },
+  applyEntryRealmView() {},
+  toast: (msg, cls) => toasts.push([msg, cls]),
+  api: async (path, opts) => {
+    if (path.indexOf('model_rules_config?realm=') === 0) {
+      const realm = path.split('=')[1];
+      gets.push(realm);
+      return JSON.parse(JSON.stringify(apiReplies[realm] || apiReplies.cn));
+    }
+    if (path === 'model_rules_config') {
+      postBody = JSON.parse(opts.body);
+      if (postFail) throw new Error(postFail);
+      return { ok: true, realm: postBody.realm, rules: postBody.rules };
+    }
+    return { ok: true };
+  },
+};
+root.window = root;
+vm.createContext(root);
+vm.runInContext(fs.readFileSync('entry.js', 'utf8'), root);
+const api = root.WB2AEntry;
+
+(async () => {
+  // 1) 按当前域读取并填充字段；老跨域告警与废弃字段可见。
+  await api.refreshEntryModelRules(true);
+  assert.deepStrictEqual(gets, ['cn'], '应读取当前域 cn 的规则');
+  assert.strictEqual(els.entryModelHidden.value, 'cn-hide');
+  assert.strictEqual(els.entryModelAllowed.value, 'cn-allow');
+  assert.strictEqual(els.entryModelAliases.value, 'a=cn-model');
+  assert.strictEqual(els.entryModelRoutes.value, 'r1=t1');
+  assert.strictEqual(els.entryModelEffortDefaults.value, 'glm-5.2=high');
+  assert.strictEqual(els.entryModelSessionTTL.value, 'glm-5.2=30m');
+  assert.ok(els.entryModelRulesRealm.textContent.includes('国内版 CN'));
+  assert.strictEqual(els.entryModelRulesWarnings.hidden, false);
+  assert.ok(els.entryModelRulesWarnings.innerHTML.includes('旧跨域别名'), '老配置跨域警告应可见');
+  assert.ok(!els.entryModelRulesWarnings.innerHTML.includes('bare_realm'), 'bare_realm 由固定迁移提示展示，不在告警列表重复');
+  assert.strictEqual(els.entryModelRulesError.hidden, true);
+
+  // 2) 跨域保存错误：显式展示、保留用户输入，不覆盖旧规则数据。
+  apiReplies.cn.rules.hidden = ['old-hidden'];
+  await api.refreshEntryModelRules(true);
+  els.entryModelAliases.value = 'x=global:bad';
+  postFail = '别名 x 的目标 global:bad 跨域（当前域 cn）';
+  assert.strictEqual(await api.saveEntryModelRules(), false);
+  assert.strictEqual(els.entryModelRulesError.hidden, false);
+  assert.ok(els.entryModelRulesError.textContent.includes('跨域'), '跨域保存错误应可见');
+  assert.strictEqual(els.entryModelAliases.value, 'x=global:bad', '失败后保留用户输入便于修正');
+  assert.deepStrictEqual(api.getModelRules().rules.hidden, ['old-hidden'], '保存失败不应覆盖旧数据');
+  assert.ok(toasts.some(t => t[0].includes('保存失败') && t[1] === 'err'));
+  assert.deepStrictEqual(postBody.rules.aliases, ['x=global:bad']);
+
+  // 3) 合法保存：提交当前域作用域完整规则，路由/映射解析为后端结构。
+  postFail = '';
+  toasts.length = 0;
+  els.entryModelHidden.value = 'h1, h2\nh1';
+  els.entryModelAllowed.value = 'a1\na2';
+  els.entryModelAliases.value = 'alias=glm\nalias2=glm2';
+  els.entryModelRoutes.value = 'r1=t1\nr2=t2|override';
+  els.entryModelEffortDefaults.value = 'glm=high\nother=low';
+  els.entryModelSessionTTL.value = 'glm=30m';
+  assert.strictEqual(await api.saveEntryModelRules(), true);
+  assert.strictEqual(postBody.realm, 'cn');
+  assert.deepStrictEqual(postBody.rules.hidden, ['h1', 'h2']);
+  assert.deepStrictEqual(postBody.rules.allowed, ['a1', 'a2']);
+  assert.deepStrictEqual(postBody.rules.aliases, ['alias=glm', 'alias2=glm2']);
+  assert.deepStrictEqual(postBody.rules.routes, [
+    { match: 'r1', target: 't1' },
+    { match: 'r2', target: 't2', override_catalog: true },
+  ]);
+  assert.deepStrictEqual(postBody.rules.thinking_model_defaults, { glm: 'high', other: 'low' });
+  assert.deepStrictEqual(postBody.rules.session_model_ttl, { glm: '30m' });
+  assert.strictEqual(els.entryModelRulesError.hidden, true, '保存成功后清空错误');
+  assert.ok(toasts.some(t => t[0].includes('已保存当前域模型规则') && t[1] === 'ok'));
+
+  // 4) 格式错误：不发 POST，错误可见。
+  let postCount = 0;
+  const oldApi = root.api;
+  root.api = async (p, o) => { if (p === 'model_rules_config') postCount++; return oldApi(p, o); };
+  els.entryModelRoutes.value = 'broken-line';
+  assert.strictEqual(await api.saveEntryModelRules(), false);
+  assert.strictEqual(postCount, 0, '路由格式错误不应发保存请求');
+  assert.ok(els.entryModelRulesError.textContent.includes('路由格式错误'));
+
+  // 5) 切换全局域视图后自动按另一域重载（不混用域规则）。
+  root.api = oldApi;
+  els.entryModelRoutes.value = 'r1=t1';
+  api.setCurrentRealm('global', { skipURL: true });
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  assert.ok(gets[gets.length - 1] === 'global', '切换域应重载 global 规则：' + JSON.stringify(gets));
+  assert.strictEqual(els.entryModelHidden.value, 'g-hide', '应显示 global 域隐藏列表');
+  assert.ok(els.entryModelRulesRealm.textContent.includes('国际版 Global'));
+  assert.strictEqual(els.entryModelRulesWarnings.hidden, true);
+  console.log('MODEL RULES FRONTEND OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "model-rules-frontend-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "entry.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("model rules frontend test failed: %v\n%s", err, out)
+	}
+}

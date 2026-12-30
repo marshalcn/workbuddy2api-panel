@@ -1934,7 +1934,10 @@ async function loadModels(force) {
       api('request_metrics' + rmSuffix).catch(() => ({})),
       api('usage?hours=24' + (mr !== 'all' ? '&realm=' + encodeURIComponent(mr) : '')).catch(() => ({})),
     ]);
-    mdAll = d.models || [];
+    let mappedModels = (d.models || []).map(mdNormalizeModel);
+    // 当前域视图只展示本域模型（即使旧后端/桩返回了混合列表），并保留裸名。
+    if (mr !== 'all') mappedModels = mappedModels.filter(m => !m._realm || m._realm === mr);
+    mdAll = mappedModels;
     mdProbes = pr.probes || {};
     mdLocks = Array.isArray(st.model_locks) ? st.model_locks : [];
     mdRecent = Array.isArray(rm.recent) ? rm.recent : [];
@@ -1946,10 +1949,21 @@ async function loadModels(force) {
       $('mdNote').textContent = '上游未返回模型';
       return;
     }
-    // 探测键带域前缀（cn:glm-5.2），模型表显示裸名，按「精确命中或 :后缀」关联。
+    // 探测键带域前缀（cn:glm-5.2），模型表显示裸名：优先精确 _rawId / realm:id，
+    // 再按「域后缀」兜底；接受模型对象或裸名字符串（渲染处传对象）。
     const probeKeys = Object.keys(mdProbes);
-    mdProbeOf = id => mdProbes[id] || mdProbes[probeKeys.find(k => k.endsWith(':' + id))];
-    const hit = mdAll.filter(m => mdProbeOf(m.id)).length;
+    mdProbeOf = x => {
+      if (x && typeof x === 'object') {
+        const id = String(x.id || '');
+        const realm = String(x._realm || x.realm || '');
+        const raw = String(x._rawId || '');
+        return mdProbes[raw] || (realm ? mdProbes[realm + ':' + id] : undefined) ||
+          mdProbes[id] || mdProbes[probeKeys.find(k => k.endsWith(':' + id))];
+      }
+      const id = String(x || '');
+      return mdProbes[id] || mdProbes[probeKeys.find(k => k.endsWith(':' + id))];
+    };
+    const hit = mdAll.filter(m => mdProbeOf(m)).length;
     // 目录来源：桌面端族是官方 picker 口径；union/enterprise 说明 v3 探测部分或全部失败，
     // 拿到的是回落目录（数量偏少、倍率可能是旧值），必须在界面上说清楚。
     const srcNote = { 'v3-desktop': '', 'v3-union': ' · ⚠ 国际版目录来自回落（IDE+CLI 并集）', 'enterprise': ' · ⚠ 国际版目录已降级到企业端点（窄目录/旧倍率）' }[d.global_source] || '';
@@ -1965,6 +1979,28 @@ async function loadModels(force) {
     tb.innerHTML = '<tr><td colspan="10"><div class="empty">' + esc(e.message) + '</div></td></tr>';
     $('mdCount').textContent = '';
   }
+}
+
+/* mdNormalizeModel（#15）：面板模型行统一按当前域裸名显示。
+   新后端 ?realm= 已返回裸名 + realm 字段；旧接口/全量视图返回 cn:/global: 前缀，
+   这里统一剥离成 id=裸名，并保留 _realm / _rawId 供行内保存与可用性匹配使用。
+   单独的行渲染 helper 仍使用传入的 m.id（既有契约测试直接传前缀时原样保留）。 */
+function mdNormalizeModel(m) {
+  const out = Object.assign({}, m || {});
+  const raw = String((m && m.id) || '');
+  let realm = String((m && (m.realm || m._realm)) || '');
+  let bare = raw;
+  if (raw.startsWith('cn:')) { if (!realm) realm = 'cn'; bare = raw.slice(3); }
+  else if (raw.startsWith('global:')) { if (!realm) realm = 'global'; bare = raw.slice(7); }
+  out._rawId = raw;
+  out._realm = realm;
+  out.realm = realm || out.realm || '';
+  out.id = bare;
+  if (out.paid_variant_of) {
+    const pv = String(out.paid_variant_of);
+    out.paid_variant_of = pv.startsWith('cn:') ? pv.slice(3) : (pv.startsWith('global:') ? pv.slice(7) : pv);
+  }
+  return out;
 }
 
 /* ── 模型筛选（按条件查询）───────────────────────────────────────────
@@ -1997,7 +2033,7 @@ function mdMatch(m, f) {
   }
   if (f.realm) {
     const id = String(m.id || '');
-    const mr = (m && m.realm) ? String(m.realm) : '';
+    const mr = String((m && (m._realm || m.realm)) || '');
     if (mr) { if (mr !== f.realm) return false; }
     else if (id.startsWith('cn:') || id.startsWith('global:')) { if (!id.startsWith(f.realm + ':')) return false; }
   }
@@ -2033,11 +2069,15 @@ function mdSortList(list, f) {
 // 只返回有真实本地证据的状态；目录中存在但从未请求过的模型标为“待验证”，
 // 避免把“上游列出了模型”误当成“当前账号有权限”。
 function mdAvailabilityOf(m, locks, recent) {
-  const id = String((m && m.id) || '');
-  if (!id.startsWith('global:')) return null;
+  const rawId = String((m && m.id) || '');
+  let realm = String((m && (m._realm || m.realm)) || '');
+  let bare = rawId;
+  if (rawId.startsWith('cn:')) { if (!realm) realm = 'cn'; bare = rawId.slice(3); }
+  else if (rawId.startsWith('global:')) { if (!realm) realm = 'global'; bare = rawId.slice(7); }
+  if (realm !== 'global') return null;
+  const id = rawId;
   locks = Array.isArray(locks) ? locks : mdLocks;
   recent = Array.isArray(recent) ? recent : mdRecent;
-  const bare = id.slice('global:'.length);
   const lock = locks.find(r => r && r.realm === 'global' && r.model === bare);
   if (lock) {
     const reason = String(lock.reason || '').trim();
@@ -2069,7 +2109,8 @@ function mdAvailabilityOf(m, locks, recent) {
   // 算成 global 模型的可用证据（事件的 realm 由网关按实际选中的账号写入）。
   // 降级了的事件（model_eff 非空且与 model 不同）实际服务它的是 model_eff：只按 model_eff 认，
   // 否则「请求 A 降级到 B 成功」会把根本没被服务的 A 标成可用（A 正是被限流才降级的）。
-  const hits = (e, name) => name === id || (e.realm === 'global' && name === bare);
+  const fullId = 'global:' + bare;
+  const hits = (e, name) => name === id || name === fullId || (e.realm === 'global' && name === bare);
   const ev = recent.find(e => {
     if (!e) return false;
     if (e.model_eff && e.model_eff !== e.model) return hits(e, e.model_eff);
@@ -2158,7 +2199,7 @@ function mdRowHtml(m, pr) {
     const gwTitle = m.gateway_policy_enabled === false
       ? ' title="思考档位策略已关闭，网关不会注入档位；到「配置 → 思考档位」打开"'
       : (gwFixed ? ' title="上游固定档，网关只需跟随，不可调"' : '');
-    gw = '<td class="gw"><select data-effort-id="' + esc(m.id) + '"' +
+    gw = '<td class="gw"><select data-effort-id="' + esc(m.id) + '" data-realm="' + esc(m._realm || m.realm || '') + '"' +
       (gwDisabled ? ' disabled' : '') + gwTitle + '>' +
       gwOpts.map(t => '<option value="' + esc(t) + '"' + (t === gwPicked ? ' selected' : '') + '>' + esc(t) + '</option>').join('') +
       '</select></td>';
@@ -2168,10 +2209,10 @@ function mdRowHtml(m, pr) {
   const vis = '<td class="vis"><label title="' + (m.hidden
       ? '当前不对下游暴露：客户端列表里看不到且点名调用会被拒绝；打开即恢复'
       : '当前对下游暴露：关闭后 /v1/models 不再列出该模型，点名调用直接拒绝') + '">' +
-    '<input type="checkbox" data-model-id="' + esc(m.id) + '"' + (m.hidden ? '' : ' checked') + '>可见</label>' +
+    '<input type="checkbox" data-model-id="' + esc(m.id) + '" data-model-realm="' + esc(m._realm || m.realm || '') + '"' + (m.hidden ? '' : ' checked') + '>可见</label>' +
     // 单模型测试（issue #334）：钉在一个指定账号上发一条最小对话。
     '<div style="margin-top:4px">' + (mdTestResults[m.id] || '') +
-    '<button class="xs ghost" type="button" data-test-id="' + esc(m.id) +
+    '<button class="xs ghost" type="button" data-test-id="' + esc(m.id) + '" data-test-realm="' + esc(m._realm || m.realm || '') +
     '" title="用指定账号发一条最小对话：只看这一次能不能通，不动选号/冷却/权重">测</button></div></td>';
   const copyBtn = '<button class="mid-copy" type="button" data-copy-id="' + esc(m.id) +
     '" title="复制模型 ID" aria-label="复制模型 ID ' + esc(m.id) + '">' +
@@ -2183,14 +2224,15 @@ function mdRowHtml(m, pr) {
     '<td>' + (m.default_effort && !m.image_generation ? '<span class="tag ok">' + esc(m.default_effort) + '</span>' : '<span style="color:var(--ink-3)">—</span>') + '</td>' +
     '<td class="efs" style="white-space:normal">' + effs + '</td>' +
     '<td class="num">' + (m.context_length ? Math.round(m.context_length / 1000) + 'K' : '—') + '</td>' +
-    outCell(m, pr) + mdCostCell(m.id) + vis + '</tr>';
+    outCell(m, pr) + mdCostCell(m.id, m._realm || m.realm || '') + vis + '</tr>';
 }
 
 /* mdCostCell 模型行的「24h 官网成本」：取 /panel/api/usage?hours=24 的
    deepseek_ref_by_model（同一套 DeepSeek 官网价折算）。测试 VM 里没有该全局 → 空占位。 */
-function mdCostCell(id) {
+function mdCostCell(id, realm) {
   const m = typeof mdUsageCost === 'undefined' ? null : mdUsageCost;
-  const r = m && (m[id] || m[String(id).replace(/^(cn|global):/, '')]);
+  const bare = String(id).replace(/^(cn|global):/, '');
+  const r = m && (m[id] || m[bare] || (realm ? m[realm + ':' + bare] : null));
   if (!r || !r.has_price) return '<td class="num">—</td>';
   const tip = '近 24h 按 DeepSeek 官网价折算：¥' + Number(r.cny || 0).toFixed(2) +
     (Number(r.per_100_cny) > 0 ? ' · 100 积分 ≈ ¥' + Number(r.per_100_cny).toFixed(2) : '');
@@ -2210,7 +2252,7 @@ function renderModels() {
   if (!list.length) {
     tb.innerHTML = '<tr><td colspan="10"><div class="empty">没有符合当前筛选条件的模型</div></td></tr>';
   } else {
-    tb.innerHTML = list.map(m => mdRowHtml(m, mdProbeOf(m.id))).join('');
+    tb.innerHTML = list.map(m => mdRowHtml(m, mdProbeOf(m))).join('');
   }
   const filtered = list.length !== mdAll.length;
   $('mdCount').textContent = !mdAll.length ? ''
@@ -2228,10 +2270,13 @@ $('mdBody').addEventListener('change', async ev => {
   const cb = ev.target.closest('input[data-model-id]');
   if (!cb) return;
   const id = cb.dataset.modelId, hidden = !cb.checked;
+  const realm = cb.dataset.modelRealm || (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  const body = { id, hidden };
+  if (realm && realm !== 'all') body.realm = realm;
   cb.disabled = true;
   try {
-    await api('model_hidden', { method: 'POST', body: JSON.stringify({ id, hidden }) });
-    const m = mdAll.find(x => x.id === id);
+    await api('model_hidden', { method: 'POST', body: JSON.stringify(body) });
+    const m = mdAll.find(x => x.id === id && (!body.realm || String(x._realm || x.realm || '') === body.realm)) || mdAll.find(x => x.id === id);
     if (m) m.hidden = hidden;
     renderModels();
     toast((hidden ? '已隐藏 ' : '已恢复 ') + id + (hidden ? '（下游不可见）' : '（下游可见）'), 'ok');
@@ -2246,10 +2291,13 @@ $('mdBody').addEventListener('change', async ev => {
 // 服务端实际值（比手工还原选中的 option 可靠）。
 async function saveGatewayEffort(sel) {
   const id = sel.dataset.effortId, effort = sel.value;
+  const realm = sel.dataset.realm || (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  const body = { id, effort };
+  if (realm && realm !== 'all') body.realm = realm;
   sel.disabled = true;
   try {
-    await api('model_effort', { method: 'POST', body: JSON.stringify({ id, effort }) });
-    const m = mdAll.find(x => x.id === id);
+    await api('model_effort', { method: 'POST', body: JSON.stringify(body) });
+    const m = mdAll.find(x => x.id === id && (!body.realm || String(x._realm || x.realm || '') === body.realm)) || mdAll.find(x => x.id === id);
     if (m) m.gateway_effort = effort;
     toast('已设置 ' + id + ' 的网关档位 = ' + effort, 'ok');
   } catch (e) {
@@ -2327,7 +2375,9 @@ $('mdBody').addEventListener('click', async ev => {
     go.disabled = true; go.textContent = '测试中…';
     let r;
     try {
-      r = await api('models/test', { method: 'POST', body: JSON.stringify({ uid: sel.value, model: id }) });
+      const testRealm = btn.dataset.testRealm || '';
+      const testModel = testRealm && testRealm !== 'all' ? testRealm + ':' + id : id;
+      r = await api('models/test', { method: 'POST', body: JSON.stringify({ uid: sel.value, model: testModel }) });
     } catch (e) {
       box.remove();
       mdTestResults[id] = '<span class="id" style="color:var(--err)">✗ ' + esc(e.message || String(e)) + '</span>';
@@ -2351,6 +2401,9 @@ $('mdBody').addEventListener('click', async ev => {
 
 function resetModelFilter() {
   mdFilter = { q: '', realm: '', cap: '', effort: '', promo: '', sort: 'default' };
+  if (window.WB2AEntry && typeof window.WB2AEntry.setCurrentRealm === 'function') {
+    window.WB2AEntry.setCurrentRealm('all');
+  }
   $('mdQ').value = ''; $('mdRealm').value = ''; $('mdCap').value = '';
   $('mdEffort').value = ''; $('mdPromo').value = ''; $('mdSort').value = 'default';
   prefSet('mdSort', '');

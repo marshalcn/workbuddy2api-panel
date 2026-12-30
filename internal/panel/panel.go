@@ -1047,15 +1047,35 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 	// refresh=1：强制重探 global 目录（issue #216 现象 3）。此前按钮只是重读 1h 缓存，
 	// 上游目录变了也纹丝不动。CN 侧本来就是每请求直连上游（无缓存），无需处理。
 	refresh := r.URL.Query().Get("refresh") == "1"
+	// 入口化面板（#15）：?realm=cn|global|intl 只返回当前域、模型 id 为裸名。
+	// 不带 realm 保持旧双域前缀契约（既有面板/测试兼容）；带 realm 时先按缓存里的
+	// 带前缀条目算好运行期标志，再过滤并剥掉前缀，避免 hidden/档位按错域计算。
+	reqRealm := strings.TrimSpace(r.URL.Query().Get("realm"))
+	if reqRealm != "" {
+		norm, err := entry.CanonicalRealm(reqRealm)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_realm: "+err.Error())
+			return
+		}
+		reqRealm = norm
+	}
 	if refresh {
 		p.cfg.Upstream.InvalidateGlobalModelsCache()
-	} else if entry := p.loadModelsCache(); entry != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
+	} else if cached := p.loadModelsCache(); cached != nil {
+		models := p.withLiveFlags(cached.models)
+		if reqRealm != "" {
+			models = panelBareModelsForRealm(models, reqRealm)
+		}
+		resp := map[string]any{
 			"ok":            true,
-			"models":        p.withLiveFlags(entry.models),
-			"global_source": entry.globalSource,
+			"models":        models,
+			"global_source": cached.globalSource,
 			"cached":        true,
-		})
+		}
+		if reqRealm != "" {
+			resp["realm"] = reqRealm
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -1240,9 +1260,13 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 	if len(catalogErrs) == 0 {
 		p.storeModelsCache(&modelsCacheEntry{models: out, globalSource: globalSource})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	liveModels := p.withLiveFlags(out)
+	if reqRealm != "" {
+		liveModels = panelBareModelsForRealm(liveModels, reqRealm)
+	}
+	resp := map[string]any{
 		"ok":     true,
-		"models": p.withLiveFlags(out),
+		"models": liveModels,
 		// fetch_errors 分域取数失败清单（域成功但另一域失败时也要让前端看到——
 		// 否则 global 探测失败（如 DNS 抖动 → 5min 负缓存）时页面只剩 CN 模型，
 		// 用户不知道国际模型「为什么没了」。2026-10-25 实案。
@@ -1256,7 +1280,45 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 		// busy_errs 繁忙度观测失败明细（目录不受影响）：国际版没有 /v2/chat/busy，
 		// 首轮会在这里出现一条，之后按域短路不再产生。
 		"busy_errs": busyErrs,
-	})
+	}
+	if reqRealm != "" {
+		resp["realm"] = reqRealm
+		// 当前域视角下把另一域的取数错误过滤掉，避免切换域时出现无关告警。
+		filtered := make([]string, 0, len(catalogErrs))
+		prefix := reqRealm + ":"
+		for _, e := range catalogErrs {
+			if strings.HasPrefix(e, prefix) {
+				filtered = append(filtered, e)
+			}
+		}
+		resp["fetch_errors"] = filtered
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// panelBareModelsForRealm 把带域前缀的聚合模型列表过滤到指定域并输出裸名 id
+// （当前域面板视图口径；paid_variant_of 等引用同样剥掉前缀）。输入是浅拷贝，
+// 不修改缓存/调用方原始条目。
+func panelBareModelsForRealm(entries []map[string]any, realm string) []map[string]any {
+	prefix := realm + ":"
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		id, _ := e["id"].(string)
+		if !strings.HasPrefix(id, prefix) {
+			continue
+		}
+		cp := make(map[string]any, len(e)+1)
+		for k, v := range e {
+			cp[k] = v
+		}
+		cp["id"] = strings.TrimPrefix(id, prefix)
+		cp["realm"] = realm
+		if pv, ok := cp["paid_variant_of"].(string); ok && strings.HasPrefix(pv, prefix) {
+			cp["paid_variant_of"] = strings.TrimPrefix(pv, prefix)
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 // loadModelsCache 返回未过期的聚合结果；TTL 过期或从未成功过返回 nil。
@@ -1339,6 +1401,7 @@ func (p *Panel) withLiveFlags(entries []map[string]any) []map[string]any {
 func panelModelEntry(realm string, mi upstream.ModelInfo, remoteEfforts []string, remoteDefault string, httpc *http.Client) map[string]any {
 	entry := map[string]any{
 		"id":                   realm + ":" + mi.ID,
+		"realm":                realm,
 		"name":                 mi.Name,
 		"default_effort":       mi.DefaultEffort,
 		"supported_efforts":    mi.Efforts,

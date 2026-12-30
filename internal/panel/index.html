@@ -1523,6 +1523,30 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   .entry-key-form-actions button { flex: 1; }
   #entryKeysBox #entryKeyAdd, #entryKeysBox #entryKeysRefresh { flex: 1 1 auto; }
 }
+
+/* ── 当前域模型规则编辑器（模型与档位页，entry.js 按域读写 model_rules_config）── */
+.entry-model-scope-box .pad { padding-top: 12px; }
+.entry-model-rules-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px;
+}
+.entry-model-rules-grid .fld { margin-bottom: 12px; }
+.entry-model-rules-grid textarea {
+  min-height: 74px; font: 12.5px/1.55 var(--mono);
+}
+.entry-model-rules-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.entry-warning {
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
+  background: var(--warn-soft); color: var(--warn); border-radius: 8px;
+  padding: 9px 11px; font-size: 12px; line-height: 1.6; margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.entry-warning b { color: var(--warn); }
+.entry-warning ul { margin: 4px 0 0 18px; }
+.entry-model-rules-error { margin: 4px 0 8px; }
+@media (max-width: 760px) {
+  .entry-model-rules-grid { grid-template-columns: minmax(0, 1fr); }
+  .entry-model-rules-actions button { flex: 1; }
+}
 </style>
 </head>
 <body>
@@ -2000,6 +2024,43 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <thead><tr><th class="mark" aria-hidden="true"></th><th>模型</th><th>积分倍率</th><th>网关档位</th><th>上游默认</th><th>支持的思考档位</th><th>上下文长度</th><th>最大输出</th><th class="num" title="近 24 小时按 DeepSeek 官网价折算的等效成本（峰谷/周末/节假日同 dsh 口径）">24h 官网成本</th><th>下游可见</th></tr></thead>
           <tbody id="mdBody"></tbody>
         </table>
+        </div>
+      </div>
+
+      <!-- 当前域模型规则（#15）：隐藏/白名单/别名/路由按当前域精确条目提交，另一域保持不变 -->
+      <div class="box entry-model-scope-box" id="entryModelRulesBox">
+        <header>
+          <h3>当前域模型规则 <span class="hint" id="entryModelRulesRealm">—</span></h3>
+          <span class="grow"></span>
+          <span class="note" id="entryModelRulesNote">按当前域作用域</span>
+          <button type="button" class="xs" id="entryModelRulesRefresh" title="按当前域重新读取规则">刷新</button>
+        </header>
+        <div class="pad">
+          <div class="entry-key-hint">
+            以下规则按当前域视图作用域编辑并只修改当前域条目，另一域配置保持不变；隐藏/白名单/别名/路由/思考档位默认值/会话 TTL 在本域提交裸模型名，跨域别名或路由目标会被拒绝且不落盘。
+          </div>
+          <div class="entry-warning" id="entryModelRulesWarnings" hidden></div>
+          <div class="entry-warning" id="entryBareRealmNote">
+            <b>models.bare_realm 已废弃：</b>不再提供可编辑项，原值仅保留不参与路由；入口域由路径前缀（<code>/cn</code>、<code>/intl</code>）、入口密钥绑定与 <code>X-Realm</code> / <code>?realm=</code> 决定。请改用入口密钥/路径路由，废弃配置只读展示。
+          </div>
+          <div class="entry-model-rules-grid">
+            <label class="fld"><span class="lb">隐藏模型（models.hidden，当前域裸名）</span>
+              <textarea id="entryModelHidden" spellcheck="false" placeholder="每行或逗号分隔，例如：glm-5.2&#10;留空 = 当前域无隐藏模型"></textarea></label>
+            <label class="fld"><span class="lb">模型白名单（models.allowed，当前域裸名）</span>
+              <textarea id="entryModelAllowed" spellcheck="false" placeholder="每行或逗号分隔；留空 = 不启用白名单（全部放行）"></textarea></label>
+            <label class="fld"><span class="lb">模型别名（models.aliases，每行 客户端名=本域裸模型名）</span>
+              <textarea id="entryModelAliases" spellcheck="false" placeholder="例如：claude-opus-4=glm-5.2&#10;目标必须在当前域内，不能写 global: / cn: 跨域目标"></textarea></label>
+            <label class="fld"><span class="lb">模型路由（models.routes，每行 match=target，可选 |override）</span>
+              <textarea id="entryModelRoutes" spellcheck="false" placeholder="例如：gpt-5=gpt-5.4&#10;old-model=new-model|override"></textarea></label>
+            <label class="fld"><span class="lb">思考档位默认值（thinking.model_defaults，每行 模型=档位）</span>
+              <textarea id="entryModelEffortDefaults" spellcheck="false" placeholder="例如：glm-5.2=high&#10;档位：max/xhigh/high/medium/low/minimal/off"></textarea></label>
+            <label class="fld"><span class="lb">会话粘性 TTL（session_sticky.model_ttl，每行 模型=时长）</span>
+              <textarea id="entryModelSessionTTL" spellcheck="false" placeholder="例如：glm-5.2=30m&#10;留空 = 当前域无覆盖"></textarea></label>
+          </div>
+          <div class="entry-error entry-model-rules-error" id="entryModelRulesError" role="alert" hidden></div>
+          <div class="entry-model-rules-actions">
+            <button type="button" class="primary" id="entryModelRulesSave">保存当前域模型规则</button>
+          </div>
         </div>
       </div>
     </section>
@@ -2724,13 +2785,13 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <label class="fld"><span class="lb">模型映射</span>
                 <input name="models_aliases" placeholder="claude-opus-4=glm-5.2, gpt-5=gpt-5.4">
                 <span class="hint">逗号分隔的「客户端名=真实模型名」；目标必须在当前入口域内（裸名或同域 cn:/global: 前缀，跨域保存会被拒绝）；响应回显客户端原发名；目标仍受黑名单约束，保存即热生效</span></label>
-              <label class="fld"><span class="lb">裸名域偏好（已废弃）</span>
-                <select name="models_bare_realm">
+              <label class="fld"><span class="lb">裸名域偏好（models.bare_realm 已废弃）</span>
+                <select name="models_bare_realm" disabled aria-disabled="true">
                   <option value="">固定 cn（默认，现状）</option>
                   <option value="global">global 优先，不可用回 cn</option>
                   <option value="auto">auto — 两域按可接号数取多</option>
                 </select>
-                <span class="hint">已废弃：入口域由路径前缀（/cn、/intl）、入口密钥绑定与 X-Realm 决定；此原值仅保留不丢，不再影响路由。请改用入口密钥/路径路由</span></label>
+                <span class="hint">已废弃：models.bare_realm 不再可编辑，入口域由路径前缀（/cn、/intl）、入口密钥绑定与 X-Realm / ?realm= 决定；此原值仅保留不丢，不再影响路由。请改用入口密钥/路径路由；按域编辑模型规则请到「模型与档位 → 当前域模型规则」。</span></label>
             </div>
             <div class="switch"><span class="lb">用量报表归并模型别名</span>
               <input type="checkbox" name="models_merge_aliases_in_usage"></div>

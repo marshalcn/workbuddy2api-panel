@@ -153,6 +153,9 @@
       try {
         if (typeof root.applyEntryRealmView === 'function') root.applyEntryRealmView(realm, { initial: false });
       } catch (e) { /* 页面同步失败不阻塞域状态 */ }
+      if (typeof document !== 'undefined' && document.getElementById('entryModelRulesBox')) {
+        refreshEntryModelRules(true).catch(function () {});
+      }
       emit('realm-change', { realm: realm });
     }
     return realm;
@@ -759,6 +762,279 @@
     return Promise.resolve(false);
   }
 
+
+  /* ── 当前域模型规则编辑（#15，模型与档位页）────────────────────────────
+     通过 /panel/api/model_rules_config?realm= 读取当前域裸名规则；保存提交
+     当前域作用域 patch（后端只改当前域精确条目、另一域保持不变，跨域目标 400）。
+     同时渲染老配置跨域警告、废弃字段与保存错误；models.bare_realm 只读提示。 */
+  var modelRulesData = null;
+  var modelRulesRealm = 'cn';
+  var modelRulesLoading = false;
+  var modelRulesSaving = false;
+  var modelRulesError = '';
+  var modelRulesWarnings = [];
+  var modelRulesDeprecated = [];
+
+  function modelRulesRealmValue() {
+    var r = normalizeRealm(currentRealm, false);
+    if (r) return r;
+    if (overview) {
+      var d = normalizeRealm(overview.default_realm, false);
+      if (d) return d;
+    }
+    return REALM_CN;
+  }
+
+  function splitModelRuleList(raw) {
+    var seen = {};
+    var out = [];
+    String(raw == null ? '' : raw).split(/[\s,，;；]+/).forEach(function (v) {
+      var s = v.trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      out.push(s);
+    });
+    return out;
+  }
+
+  function formatModelRuleList(arr) {
+    return Array.isArray(arr) ? arr.join('\n') : '';
+  }
+
+  function splitModelMapLines(raw, label) {
+    var out = {};
+    var lines = String(raw == null ? '' : raw).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      var eq = line.indexOf('=');
+      if (eq <= 0) throw new Error(label + '格式错误（第 ' + (i + 1) + ' 行应为 模型=值）：' + line);
+      var k = line.slice(0, eq).trim();
+      var v = line.slice(eq + 1).trim();
+      if (!k || !v) throw new Error(label + '格式错误（第 ' + (i + 1) + ' 行应为 模型=值）：' + line);
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function formatModelMapLines(obj) {
+    if (!obj || typeof obj !== 'object') return '';
+    return Object.keys(obj).sort().map(function (k) { return k + '=' + obj[k]; }).join('\n');
+  }
+
+  function splitAliasLines(raw) {
+    var seen = {};
+    var out = [];
+    String(raw == null ? '' : raw).split(/[\n,，]+/).forEach(function (v) {
+      var s = v.trim();
+      if (!s || seen[s]) return;
+      seen[s] = true;
+      out.push(s);
+    });
+    return out;
+  }
+
+  function formatRouteLines(routes) {
+    if (!Array.isArray(routes)) return '';
+    return routes.map(function (rt) {
+      if (!rt) return '';
+      return String(rt.match || '') + '=' + String(rt.target || '') + (rt.override_catalog ? '|override' : '');
+    }).filter(Boolean).join('\n');
+  }
+
+  function parseRouteLines(raw) {
+    var out = [];
+    var lines = String(raw == null ? '' : raw).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      var eq = line.indexOf('=');
+      if (eq <= 0) throw new Error('路由格式错误（第 ' + (i + 1) + ' 行应为 match=target[|override]）：' + line);
+      var match = line.slice(0, eq).trim();
+      var rest = line.slice(eq + 1).trim();
+      var override = false;
+      var pipe = rest.lastIndexOf('|');
+      if (pipe >= 0) {
+        var flag = rest.slice(pipe + 1).trim().toLowerCase();
+        if (flag === 'override' || flag === 'override_catalog') { override = true; rest = rest.slice(0, pipe).trim(); }
+      }
+      if (!match || !rest) throw new Error('路由格式错误（第 ' + (i + 1) + ' 行缺少 match 或 target）：' + line);
+      var route = { match: match, target: rest };
+      if (override) route.override_catalog = true;
+      out.push(route);
+    }
+    return out;
+  }
+
+  function setModelRuleField(id, value) {
+    if (typeof document === 'undefined') return;
+    var el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+
+  function populateEntryModelRulesFields(rules) {
+    rules = rules || {};
+    setModelRuleField('entryModelHidden', formatModelRuleList(rules.hidden));
+    setModelRuleField('entryModelAllowed', formatModelRuleList(rules.allowed));
+    setModelRuleField('entryModelAliases', formatModelRuleList(rules.aliases));
+    setModelRuleField('entryModelRoutes', formatRouteLines(rules.routes));
+    setModelRuleField('entryModelEffortDefaults', formatModelMapLines(rules.thinking_model_defaults));
+    setModelRuleField('entryModelSessionTTL', formatModelMapLines(rules.session_model_ttl));
+  }
+
+  function renderEntryModelRulesUI() {
+    if (typeof document === 'undefined') return;
+    var box = document.getElementById('entryModelRulesBox');
+    if (!box) return;
+    var realmEl = document.getElementById('entryModelRulesRealm');
+    if (realmEl) {
+      realmEl.textContent = '当前域：' + realmLabel(modelRulesRealm) +
+        (normalizeRealm(currentRealm, false) ? '' : '（按网关默认域编辑）');
+    }
+    var note = document.getElementById('entryModelRulesNote');
+    if (note) {
+      if (modelRulesError && !modelRulesData) note.textContent = '读取失败';
+      else if (modelRulesData) note.textContent = '按当前域作用域 · 保存只修改本域';
+      else note.textContent = '读取中…';
+    }
+    var warn = document.getElementById('entryModelRulesWarnings');
+    if (warn) {
+      var warns = (Array.isArray(modelRulesWarnings) ? modelRulesWarnings : []).slice();
+      var deps = Array.isArray(modelRulesDeprecated) ? modelRulesDeprecated.slice() : [];
+      if (warns.length || deps.length) {
+        var items = [];
+        for (var i = 0; i < warns.length; i++) items.push('<li>' + escapeHTML(warns[i]) + '</li>');
+        // deprecated_fields 中除 bare_realm 的普通提示：保留展示，便于运维清理。
+        for (var j = 0; j < deps.length; j++) {
+          if (String(deps[j]).indexOf('bare_realm') >= 0) continue;
+          items.push('<li>废弃字段：' + escapeHTML(deps[j]) + '</li>');
+        }
+        warn.innerHTML = '<b>老配置跨域规则警告 / 废弃字段（请按当前域修正后保存）：</b>' +
+          (items.length ? '<ul>' + items.join('') + '</ul>' : '');
+        warn.hidden = false;
+      } else {
+        warn.innerHTML = '';
+        warn.hidden = true;
+      }
+    }
+    var err = document.getElementById('entryModelRulesError');
+    if (err) {
+      err.textContent = modelRulesError || '';
+      err.hidden = !modelRulesError;
+    }
+    var saveBtn = document.getElementById('entryModelRulesSave');
+    if (saveBtn) saveBtn.disabled = !!modelRulesSaving;
+    var refreshBtn = document.getElementById('entryModelRulesRefresh');
+    if (refreshBtn) refreshBtn.disabled = !!modelRulesLoading;
+  }
+
+  function refreshEntryModelRules(quiet) {
+    if (modelRulesLoading) return Promise.resolve(modelRulesData);
+    modelRulesRealm = modelRulesRealmValue();
+    modelRulesLoading = true;
+    renderEntryModelRulesUI();
+    return Promise.resolve()
+      .then(function () {
+        return entryApi('model_rules_config?realm=' + encodeURIComponent(modelRulesRealm));
+      })
+      .then(function (d) {
+        modelRulesData = d || {};
+        modelRulesError = '';
+        modelRulesWarnings = Array.isArray(d && d.warnings) ? d.warnings.slice() : [];
+        modelRulesDeprecated = Array.isArray(d && d.deprecated_fields) ? d.deprecated_fields.slice() : [];
+        populateEntryModelRulesFields(d && d.rules);
+        renderEntryModelRulesUI();
+        return modelRulesData;
+      })
+      .catch(function (e) {
+        modelRulesError = (e && e.message) ? e.message : '读取当前域模型规则失败';
+        renderEntryModelRulesUI();
+        if (!quiet) notify('读取当前域模型规则失败：' + modelRulesError, 'err');
+        throw e;
+      })
+      .finally(function () {
+        modelRulesLoading = false;
+        renderEntryModelRulesUI();
+      });
+  }
+
+  function collectEntryModelRules() {
+    var get = function (id) {
+      var el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+      return el ? el.value : '';
+    };
+    var realm = modelRulesRealmValue();
+    return {
+      realm: realm,
+      rules: {
+        hidden: splitModelRuleList(get('entryModelHidden')),
+        allowed: splitModelRuleList(get('entryModelAllowed')),
+        aliases: splitAliasLines(get('entryModelAliases')),
+        routes: parseRouteLines(get('entryModelRoutes')),
+        thinking_model_defaults: splitModelMapLines(get('entryModelEffortDefaults'), '思考档位默认值'),
+        session_model_ttl: splitModelMapLines(get('entryModelSessionTTL'), '会话粘性 TTL'),
+      },
+    };
+  }
+
+  function saveEntryModelRules() {
+    if (modelRulesSaving) return Promise.resolve(false);
+    var body;
+    try {
+      body = collectEntryModelRules();
+    } catch (e) {
+      modelRulesError = (e && e.message) ? e.message : '规则格式错误';
+      renderEntryModelRulesUI();
+      if (root.toast) root.toast('保存失败：' + modelRulesError, 'err');
+      return Promise.resolve(false);
+    }
+    modelRulesSaving = true;
+    modelRulesError = '';
+    renderEntryModelRulesUI();
+    return entryApi('model_rules_config', { method: 'POST', body: JSON.stringify(body) })
+      .then(function (resp) {
+        modelRulesSaving = false;
+        if (resp && typeof resp === 'object') {
+          modelRulesData = {
+            ok: true,
+            realm: resp.realm || body.realm,
+            rules: resp.rules || body.rules,
+            warnings: modelRulesWarnings,
+            deprecated_fields: modelRulesDeprecated,
+          };
+          populateEntryModelRulesFields(modelRulesData.rules);
+        }
+        modelRulesError = '';
+        renderEntryModelRulesUI();
+        // 隐藏列表变化后同步模型页现有行状态（无需额外上游探测）；失败不影响保存成功。
+        try {
+          if (typeof mdAll !== 'undefined' && Array.isArray(mdAll) && typeof renderModels === 'function') {
+            var hiddenSet = {};
+            var hs = modelRulesData && modelRulesData.rules && Array.isArray(modelRulesData.rules.hidden)
+              ? modelRulesData.rules.hidden : [];
+            for (var hi = 0; hi < hs.length; hi++) hiddenSet[hs[hi]] = true;
+            for (var mi = 0; mi < mdAll.length; mi++) {
+              var mm = mdAll[mi];
+              if (!mm) continue;
+              if (String(mm._realm || mm.realm || '') !== String(body.realm)) continue;
+              mm.hidden = !!hiddenSet[String(mm.id || '')];
+            }
+            renderModels();
+          }
+        } catch (e) { /* 页面未加载模型表时忽略 */ }
+        notify('已保存当前域模型规则（' + realmLabel(body.realm) + '）并热生效', 'ok');
+        emit('model-rules-change', { realm: body.realm });
+        return true;
+      })
+      .catch(function (e) {
+        modelRulesSaving = false;
+        modelRulesError = (e && e.message) ? e.message : '保存失败';
+        renderEntryModelRulesUI();
+        if (root.toast) root.toast('保存失败：' + modelRulesError, 'err');
+        return false;
+      });
+  }
+
   function bindRootEvents() {
     if (typeof document === 'undefined') return;
     var keysBox = document.getElementById('entryKeysBox');
@@ -784,6 +1060,16 @@
       keyForm.addEventListener('submit', function (ev) {
         ev.preventDefault();
         saveEntryKeyForm().catch(function () {});
+      });
+    }
+    var rulesBox = document.getElementById('entryModelRulesBox');
+    if (rulesBox) {
+      rulesBox.addEventListener('click', function (ev) {
+        var t = ev.target;
+        var refresh = t && t.closest ? t.closest('#entryModelRulesRefresh') : null;
+        if (refresh) { refreshEntryModelRules(false).catch(function () {}); return; }
+        var save = t && t.closest ? t.closest('#entryModelRulesSave') : null;
+        if (save) { saveEntryModelRules().catch(function () {}); }
       });
     }
     var mount = document.getElementById('entryGatewayBox');
@@ -837,13 +1123,16 @@
     }
     refreshGatewayOverview(true).catch(function () {});
     refreshGatewayKeys(true).catch(function () {});
+    refreshEntryModelRules(true).catch(function () {});
     renderEntryKeysUI();
+    renderEntryModelRulesUI();
   }
 
   function onPanelStart() {
     // app.js start() 在获得有效管理密钥后调用：刷新入口概览（含首次密钥门通过后的补拉）。
     refreshGatewayOverview(true).catch(function () {});
     refreshGatewayKeys(true).catch(function () {});
+    refreshEntryModelRules(true).catch(function () {});
   }
 
   root.WB2AEntry = {
@@ -872,6 +1161,12 @@
     copyEntryKey: copyEntryKey,
     toggleEntryKey: toggleEntryKey,
     deleteEntryKey: deleteEntryKey,
+    refreshEntryModelRules: refreshEntryModelRules,
+    saveEntryModelRules: saveEntryModelRules,
+    collectEntryModelRules: collectEntryModelRules,
+    parseRouteLines: parseRouteLines,
+    formatRouteLines: formatRouteLines,
+    getModelRules: function () { return modelRulesData; },
     onPanelStart: onPanelStart
   };
 
