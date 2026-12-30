@@ -16,7 +16,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/misakano7545/workbuddy2api-panel/internal/httpauth"
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
@@ -28,11 +27,12 @@ func (h *Handler) withAnthropicAuth(next http.HandlerFunc) http.HandlerFunc {
 				r.Header.Set("Authorization", "Bearer "+k)
 			}
 		}
-		if !httpauth.VerifyBearer(r, h.loadLive().APIKey) {
+		auth := h.authenticateGateway(r)
+		if !auth.OK {
 			writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid API key")
 			return
 		}
-		next(w, r)
+		next(w, withEntryAuth(r, auth.Info))
 	}
 }
 
@@ -54,15 +54,16 @@ func (h *Handler) withDualAuth(next http.HandlerFunc) http.HandlerFunc {
 				r.Header.Set("Authorization", "Bearer "+k)
 			}
 		}
-		if !httpauth.VerifyBearer(r, h.loadLive().APIKey) {
-			if r.Header.Get("x-api-key") != "" || r.Header.Get("anthropic-version") != "" {
+		auth := h.authenticateGateway(r)
+		if !auth.OK {
+			if wantsAnthropicAuthError(r) {
 				writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid API key")
 				return
 			}
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}
-		next(w, r)
+		next(w, withEntryAuth(r, auth.Info))
 	}
 }
 

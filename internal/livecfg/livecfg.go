@@ -93,6 +93,9 @@ type Snapshot struct {
 	// APIKeys 入口密钥只读副本（config gateway.api_keys，已归一化，仅启用项参与
 	// 鉴权；密钥原文只在这里与配置里，日志/归档不得输出）。热生效。
 	APIKeys []entry.APIKey
+	// EntryRegistry 入口密钥查找表（由 Store 按 APIKeys 自动构建；调用方通常不填）。
+	// 预计算摘要避免每请求重复哈希；停用/空密钥不会进入。
+	EntryRegistry *entry.Registry
 	// RealmFallbackEnabled 跨入口回退开关（config gateway.realm_fallback_enabled，
 	// 默认关闭；仅 global → cn 单向且显式入口不回退）。热生效。
 	RealmFallbackEnabled bool
@@ -242,7 +245,24 @@ func (h *Holder) Load() Snapshot {
 }
 
 // Store 整体替换快照。
-func (h *Holder) Store(s Snapshot) { h.p.Store(&s) }
+func (h *Holder) Store(s Snapshot) {
+	if s.EntryRegistry == nil && len(s.APIKeys) > 0 {
+		s.EntryRegistry = entry.NewRegistry(s.APIKeys)
+	}
+	h.p.Store(&s)
+}
+
+// LookupEntryKey 按密钥查启用的入口密钥。优先用快照里的预构建查找表；测试/裸用
+// 路径只填了 APIKeys 没经过 Store 时临时建表（行为一致）。
+func (s Snapshot) LookupEntryKey(key string) (entry.APIKey, bool) {
+	if s.EntryRegistry != nil {
+		return s.EntryRegistry.Lookup(key)
+	}
+	if len(s.APIKeys) == 0 {
+		return entry.APIKey{}, false
+	}
+	return entry.NewRegistry(s.APIKeys).Lookup(key)
+}
 
 // NormalizeHiddenModels 把用户配置的 hidden 条目归一化为精确 id 集合。
 //

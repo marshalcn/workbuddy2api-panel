@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
-	"github.com/misakano7545/workbuddy2api-panel/internal/httpauth"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/logfmt"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
@@ -436,7 +435,7 @@ func NewHandler(cfg Config) *Handler {
 	}
 	if cfg.AdminEnabled {
 		h.mux.HandleFunc("POST /admin/tasks/{name}/run",
-			h.withAuth(h.audit("task.run", auditPathValue("name"), h.adminTaskRun)))
+			h.withAdminAuth(h.audit("task.run", auditPathValue("name"), h.adminTaskRun)))
 	}
 	if cfg.MetricsEnabled {
 		h.mux.HandleFunc("GET /metrics", h.withAuth(h.promMetrics))
@@ -575,11 +574,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !httpauth.VerifyBearer(r, h.loadLive().APIKey) {
+		auth := h.authenticateGateway(r)
+		if !auth.OK {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}
-		next(w, r)
+		next(w, withEntryAuth(r, auth.Info))
+	}
+}
+
+// withAdminAuth 管理接口专用：只接受管理密钥（入口密钥不可管理面板/后台任务）。
+func (h *Handler) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		auth := h.authenticateAdmin(r)
+		if !auth.OK {
+			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "admin API key required")
+			return
+		}
+		next(w, withEntryAuth(r, auth.Info))
 	}
 }
 
