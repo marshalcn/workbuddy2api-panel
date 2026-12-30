@@ -172,9 +172,6 @@ func (h *Handler) realmFallbackModelCommon(model string) bool {
 // realmFallbackRetryReason 从首次尝试的响应状态/正文判定是否为可重试的域级不可用。
 // 风控 11140/403、参数/鉴权错误、本地预算/密钥限制一律不回退。
 func realmFallbackRetryReason(status int, body []byte) (string, bool) {
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return "", false
-	}
 	low := strings.ToLower(string(body))
 	code := ""
 	if len(body) > 0 {
@@ -189,6 +186,14 @@ func realmFallbackRetryReason(status int, body []byte) (string, bool) {
 				code = strings.ToLower(fmt.Sprint(v))
 			}
 		}
+	}
+	// 14024 模型池限额是主分支新增的模型级限流（可能随 403 返回）：按域级可重试处理，
+	// 与 6004 同义，放在 403 一票否决之前识别。
+	if strings.Contains(low, "14024") || code == "14024" {
+		return "upstream_14024_model_pool_limit", true
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return "", false
 	}
 	// 明确不可回退：风控/账号限制、参数/鉴权/模型不存在、密钥/预算限制。
 	for _, bad := range []string{

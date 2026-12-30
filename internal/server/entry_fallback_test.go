@@ -484,3 +484,14 @@ func TestRealmFallbackImages(t *testing.T) {
 		t.Fatalf("出图回退顺序不对：%v", hosts)
 	}
 }
+
+// TestRealmFallbackModelPool14024 主分支新增 14024（模型池限额，可能随 403 返回）：
+// 与 6004 同属模型级限流，应允许 global→cn 回退，且不被 403 风控规则误杀。
+func TestRealmFallbackModelPool14024(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		reason, ok := realmFallbackRetryReason(status, []byte(`{"code":14024,"msg":"model pool limit exceeded"}`))
+		if !ok || !strings.Contains(reason, "14024") {
+			t.Fatalf("status=%d 14024 应可回退: reason=%q ok=%v", status, reason, ok)
+		}
+	}
+}

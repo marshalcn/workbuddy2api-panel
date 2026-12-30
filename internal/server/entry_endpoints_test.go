@@ -374,6 +374,7 @@ func TestProtectedRoutesRequireGatewayAuth(t *testing.T) {
 		{"POST", "/v1/3d/generations"},
 		{"POST", "/v1/3d/tasks"},
 		{"GET", "/v1/3d/job_1"},
+		{"GET", "/v1/media/tasks"},
 		{"POST", "/mcp"},
 		{"GET", "/mcp"},
 		{"POST", "/v1/embeddings"},

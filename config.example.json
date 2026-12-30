@@ -2,10 +2,27 @@
   "listen": "127.0.0.1:7863",
   "api_key": "test_key",
   "gateway": {
-    "_comment": "入口化（国际版/国内版）：由入口/密钥/默认域决定走哪个域，模型名一律裸名。旧 api_key 与 WB2A_API_KEY 是管理密钥（可管理面板），gateway.api_keys 是普通入口密钥（只能调用推理端点，且配置它们时必须同时有有效管理密钥）。",
+    "_comment": "入口化（国际版/国内版）：由请求入口 / 入口密钥 / 默认域决定走哪个域，模型名一律裸名。旧 api_key 与 WB2A_API_KEY 是管理密钥（可管理面板与调用推理）；gateway.api_keys 是普通入口密钥（只能调用推理端点，配置它们时必须同时存在有效管理密钥）。入口优先级：显式路径前缀（/cn/... 或 /intl/...）> 入口密钥绑定域 > X-Realm / ?realm= > default_realm > cn；冲突返回 400 entry_conflict，非法域返回 400 invalid_realm，intl 等价于 global。",
+    "_default_realm_comment": "网关默认域：cn（国内版）或 global（国际版，也接受 intl）。热生效，面板可一键切换并落盘。老配置缺 gateway 节时按 cn 启动。",
     "default_realm": "cn",
+    "_api_keys_comment": "入口密钥列表（默认空）。每项字段：id（唯一非空）、name、key（唯一非空、不含空白、至少 8 位、不得与 api_key 重复）、realm（空=跟随默认域 / cn / global / intl）、enabled（缺省 true）、models（裸名白名单，空=不限）、accounts（账号白名单，空=不限）、max_concurrent（在途并发上限，0=不限）、daily_credit_limit（每日 credit 上限，0=不限）。示例见 _api_keys_example（仅说明字段，不参与解析）；删除为软删除：抹除 key 原文并停用，保留 id/name 供历史归属。",
+    "_api_keys_example": [
+      {
+        "id": "team-cn",
+        "name": "国内团队",
+        "key": "replace-with-a-long-random-secret",
+        "realm": "cn",
+        "enabled": true,
+        "models": ["deepseek-v4.1-flash"],
+        "accounts": [],
+        "max_concurrent": 2,
+        "daily_credit_limit": 100
+      }
+    ],
     "api_keys": [],
+    "_realm_fallback_enabled_comment": "跨域回退开关（默认 false，热生效）：仅未显式绑定入口（无路径/密钥/显式声明）的 global 请求，在两域都提供该模型、尚未向客户端写出响应前，遇到 429/6004/14024 模型级限流或本地无可用账号时改由 cn 重试一次；禁止 cn→global、显式入口、风控 403/11140、参数/鉴权/密钥限制错误，流式响应已开始不重试。",
     "realm_fallback_enabled": false,
+    "_legacy_model_prefix_comment": "旧模型名前缀（cn:/global:）兼容窗口：缺 gateway 节的老配置默认 true（零手工迁移），有 gateway 节的新配置缺省 false；显式值优先。开启且请求未显式绑定入口时允许旧前缀跨域改道并记废弃 WARN；绑定入口或关闭时跨域旧前缀返回 400 附迁移提示。models.bare_realm 已废弃：原值保留但不参与路由，面板不再下发。",
     "legacy_model_prefix": false
   },
   "state_file": "./data/state.json",

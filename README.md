@@ -89,31 +89,27 @@ IPWO 住宅代理：为全球 API 连接提供灵活的网络支持。
 | 🎬 **媒体生成 + MCP** | 生图 / 改图 / 出视频（异步任务，可阻塞等结果）与 `POST /mcp`（MCP 工具：生成图片、改图、生成视频、查任务、列媒体模型）；记账、换号、错误策略与对话走同一条路径。另有**可选**的「裁掉右下角水印」后处理（默认关闭）。3D 生成（`/v1/3d/*` + `generate_3d` / `get_3d_task`）代码已就绪但**默认关闭**，打开后临时云凭证由网关用已登录账号自动签发（默认，无须手工收集；也可手工覆盖，见下） |
 | 🖥️ **Web 控制台** | 内嵌单页面板（明暗主题），账号运维 / 模型档位查询 / 在线改配置（热生效）/ 运行日志 / 积分任务 |
 
-### 模型名与域前缀
+### 入口与域（国际版 / 国内版）
 
-请求里的 `model` 可带 `cn:` / `global:` 前缀（`cn:deepseek-v4.1-flash` / `global:deepseek-v4.1-flash`），它是**网关侧的选号协议**，出站前剥掉、上游只认裸名。**不带前缀默认固定走 cn 域**，不是两域负载均衡：`/v1/models` 的条目全部带 `cn:` / `global:` 前缀，没有裸名条目（issue #320）。
+请求落到哪个域由**入口**决定，模型名统一使用**裸名**（如 `deepseek-v4.1-flash`，不再把 `cn:` / `global:` 当作选域协议）。入口优先级固定为：
 
-两个域是不同站点——模型目录、免费窗口、积分各自独立，同名模型的价格常不一样（例：`cn:deepseek-v4.1-flash` 倍率 `x0.11`，`global:` 同名限时 `x0.00`），所以跨域要**点名**。
+1. 显式路径前缀：`/cn/v1/...`（国内版）或 `/intl/v1/...`（国际版）
+2. 入口密钥绑定域：`gateway.api_keys[]` 里每把 Key 的 `realm`（`cn` / `global` / 留空跟随默认域）
+3. 显式声明：`X-Realm` 请求头或 `?realm=` 查询参数（`global` 也接受 `intl` 别名）
+4. `gateway.default_realm`（默认 `cn`，面板可一键热切换并持久化）
+5. 兜底 `cn`
 
-客户端只肯发裸名、又想让它走别的域，两条路：
+任意两个来源相互矛盾返回 `400 entry_conflict`，不静默改道；非法域值返回 `400 invalid_realm`。模型不在当前入口域时返回 `400 model_not_in_entry` / `realm_mismatch`。
 
-**A. 裸名域偏好**（`models.bare_realm`，面板「设置 → 裸名域偏好」，保存即热生效）：
+- **管理密钥**：旧 `api_key` 与环境变量 `WB2A_API_KEY`，可管理面板 / `/admin/*`，也可调用推理，不绑定域。
+- **入口密钥**：`gateway.api_keys`，只能调用推理 / 媒体 / MCP 端点，不能访问管理面；可绑定域，并支持模型白名单、账号白名单、并发上限与每日 credit 上限。面板「入口密钥」可新建、改名、启停、看明文（仅按需 reveal，只存在内存）、复制与软删除。
+- **破坏性变化**：`/v1/models`、Anthropic 模型列表、`/codex/models`、`/v1/capacity` 现在只返回**当前入口域**的裸名模型，不再输出 `cn:` / `global:` 前缀条目。老客户端请改为「绑定域入口密钥 / 路径入口 + 裸名」。
+- **旧前缀兼容窗口**：`gateway.legacy_model_prefix` 在缺 `gateway` 节的老配置里默认 `true`、新配置默认 `false`；开启且请求未显式绑定入口时，旧 `cn:` / `global:` 前缀仍可兼容改道并记 WARN，绑定入口或关闭时跨域旧前缀返回 400。`models.bare_realm` 已废弃：原值保留但不参与路由，面板只显示迁移提示。
+- **跨域回退**：`gateway.realm_fallback_enabled` 默认关闭、热生效；仅未显式绑定入口的 `global` 请求在两域都提供该模型、且尚未向客户端写出响应前，遇 429 / 模型级限流 6004 / 14024 或本地无可用账号时可单向回退到 `cn` 重试一次；显式入口、风控 403 / 11140、参数/鉴权/密钥限制错误与流已开始均不回退。
+- **可观测**：请求日志、用量、归档与视频 / 3D 任务记录域与密钥身份（`key_id` / `key_name`，绝不记密钥原文）；旧数据归「未归属/历史」；面板日志支持域/密钥列与按密钥汇总，用量支持按密钥维度与筛选，任务中心按后端可见性展示（入口密钥只见同密钥同域任务）。
+- **模型规则**：面板按当前域裸名精确条目编辑，新保存的别名/路由不得跨域；旧配置跨域规则加载时保留原值 + WARN 并忽略改道，保存时强制修正。
 
-| 档位 | 行为 |
-|---|---|
-| 留空 / `cn` | 固定走 cn（默认，现状零变化） |
-| `global` | global 有健康号**且**该域目录里确有这个模型才走 global，否则回 cn |
-| `auto` | 两域目录都已知时按「可接号数」取多，平手回 cn |
-
-目录未知的域不参与选择（宁可回 cn 也不把裸名打到没有该模型的域上——上游回请求级 4xx 不换号）；显式 `cn:` / `global:` 前缀与模型映射目标永远不被改写；只对对话主路径（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`）生效。代价：目录冷缓存时首个裸名请求会多一次上游目录探测（CN 10 分钟 / global 1 小时各一次）；上游刚上架的新模型在目录刷新前裸名打不到，用 `cn:新模型` 显式点名。
-
-**B. 模型映射**（`models.aliases`，面板「模型映射」是同一份配置，键不带前缀＝两域都生效）：
-
-```
-deepseek-v4.1-flash=global:deepseek-v4.1-flash
-```
-
-改道后这个裸名只走国际站号，国际站满了回 `429 pool_busy` 而不会回落 cn（别名是单目标，没有兜底链）；要保留 cn 兜底就用上面的 `bare_realm: global`，或让客户端直接发 `global:` 前缀。
+完整配置、客户端迁移步骤、错误契约、回滚方法与收尾策略见 [`docs/intl-cn-entry-routing-migration.md`](docs/intl-cn-entry-routing-migration.md)。
 
 ### 模型缓存时间统计（智能设定会话粘性）
 
@@ -180,7 +176,7 @@ deepseek-v4.1-flash=global:deepseek-v4.1-flash
 
 视频回执按 OpenAI Videos 的 Video 资源出（`object:"video"`、`status` 四态、`seconds` 是字符串、`progress` 只有 0/100、`error` 是 `{code,message}` 对象），另带 `data[].url` / `videos[].url` / `usage.credit` 这几个自解释字段。OpenAI 的 Videos API 本身已于 2026-09-24 关停，这里对齐的是它还留在各家 SDK 里的形状。图片侧 `response_format:"b64_json"` 由网关取直链后转 base64（上游无视该参数）；`n>1` 直接回 400 —— 上游一次只出一张，宁可拒绝也不静默少给。
 
-模型名照旧带域前缀：`cn:hunyuan-image-alpha`、`cn:hunyuan-image-alpha-edit`、`cn:minimax-video-h3`、`cn:kling-video-v3`。`/v1/models` 会把媒体模型单列并带 `image_generation` / `video_generation` 标记（`modalities.output` 分别是 `["image"]` / `["video"]`）；没配 `model` 时生图用 `cn:hunyuan-image-alpha`、生视频用 `cn:minimax-video-h3`。
+媒体模型名同样使用裸名（如 `hunyuan-image-alpha`、`hunyuan-image-alpha-edit`、`minimax-video-h3`、`kling-video-v3`），由入口 / 密钥 / 默认域决定走国内版还是国际版；`/v1/models` 只列当前入口域的媒体模型并带 `image_generation` / `video_generation` 标记（`modalities.output` 分别是 `["image"]` / `["video"]`）；没配 `model` 时生图用 `hunyuan-image-alpha`、生视频用 `minimax-video-h3`（按当前入口域）。
 
 ### 生图 / 改图
 
@@ -192,10 +188,10 @@ curl -s http://127.0.0.1:7863/v1/images/generations \
 # 改图：image 支持公网 URL / data: URL / multipart 文件
 curl -s http://127.0.0.1:7863/v1/images/edits \
   -H "Authorization: Bearer $WB2API_KEY" -H 'Content-Type: application/json' \
-  -d '{"model":"cn:hunyuan-image-alpha-edit","prompt":"把背景换成星空","image":"https://…/in.png"}'
+  -d '{"model":"hunyuan-image-alpha-edit","prompt":"把背景换成星空","image":"https://…/in.png"}'
 ```
 
-回执**原样透传**上游（`{created, data:[{url}], usage:{credit, …}}`），网关不转存字节——图是签名直链，约 24h 有效，要长期保存请自行落盘。实测 5.71 积分/张（`cn:hunyuan-image-alpha`）。
+回执**原样透传**上游（`{created, data:[{url}], usage:{credit, …}}`），网关不转存字节——图是签名直链，约 24h 有效，要长期保存请自行落盘。实测 5.71 积分/张（`hunyuan-image-alpha`，CN 池）。
 
 > 改图的输入图必须是上游**取得到**的地址。拿「刚生成的那张图的签名直链」直接回投给改图接口，实测上游会回 `invoke model error`（它取不到/不认那个 URL）；用 `data:` URL 或自己可控的公网地址最稳。
 
@@ -223,7 +219,7 @@ curl -s http://127.0.0.1:7863/v1/videos/generations \
 回执（出片后）：
 
 ```json
-{"id":"…","object":"video","task_id":"…","status":"completed","model":"cn:minimax-video-h3",
+{"id":"…","object":"video","task_id":"…","status":"completed","model":"minimax-video-h3",
  "created_at":1793801279,"completed_at":1793801403,"size":"768P","seconds":4,
  "data":[{"url":"https://aigc-output-video-….cos.ap-guangzhou.myqcloud.com/….mp4?q-signature=…"}],
  "videos":[{"url":"…"}],
@@ -235,9 +231,9 @@ curl -s http://127.0.0.1:7863/v1/videos/generations \
 
 | 模型 | 请求 | 实际扣费 | 出片耗时 | 回执 size |
 |---|---|---|---|---|
-| `cn:minimax-video-h3` | 4s / 16:9 / 有声 | 57.14 | ≈124s | `768P` |
-| `cn:minimax-video-h3` | 4s 图生视频 | 57.14 | ≈124s | `768P` |
-| `cn:kling-video-v3` | 4s（实际出 5s） | 102.86 | ≈473s | 不回该字段 |
+| `minimax-video-h3` | 4s / 16:9 / 有声 | 57.14 | ≈124s | `768P` |
+| `minimax-video-h3` | 4s 图生视频 | 57.14 | ≈124s | `768P` |
+| `kling-video-v3` | 4s（实际出 5s） | 102.86 | ≈473s | 不回该字段 |
 
 几个必须知道的坑：
 
@@ -346,7 +342,7 @@ curl -s http://127.0.0.1:7863/mcp \
 
 ```bash
 # 1) 生成时直接要留白（不给白边就补一刀）
-curl -s http://127.0.0.1:7863/v1/images/generations   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"   -d '{"model":"cn:hunyuan-image-alpha","size":"1024x1536",
+curl -s http://127.0.0.1:7863/v1/images/generations   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"   -d '{"model":"hunyuan-image-alpha","size":"1024x1536",
        "prompt":"……；画面最下方三分之一是完全纯白留白，不要有任何物体、阴影、反光、文字"}'
 
 # 留白不够？用改图补一条白边（约 5.71 credit）
@@ -516,7 +512,7 @@ HTTP/HTTPS 使用标准代理传输；`socks5` 在本机解析目标域名，`so
 贵模型（`deepseek-v4-pro`、`kimi-k3.1-pro` 这类）只给少数账号用，其余账号只跑便宜常用模型——否则一个号把自己的额度打穿，整个池子连便宜模型都跟着不可用。逐条点 `model_toggle` 太慢，所以做成「规则」：一条规则是一批模型 + 黑/白模式，挂到账号上即刻生效，改规则内容时所有挂了它的账号一起变。
 
 - **黑名单（deny）**：规则里的模型对该账号不可用；**白名单（allow）**：只有规则里的模型可用。多条 deny 取并集、多条 allow 取并集，**deny 优先**
-- 模型名可带 `cn:` / `global:` 前缀区分域；不带前缀＝两个域都命中。一条 allow 规则若在该账号所属域**一个模型都没命中**（典型的跨域误挂），视作没挂，不会把这个号静默封死（规则卡上标 `仅 cn 域` 提示）
+- 面板按当前域裸名规则编辑；内部配置兼容 `realm:model` 精确条目，但新保存的别名/路由/降级目标不得跨域（旧跨域规则加载保留 + WARN 且不生效）。一条 allow 规则若在该账号所属域**一个模型都没命中**（典型的跨域误挂），视作没挂，不会把这个号静默封死（规则卡上标 `仅 cn 域` 提示）
 - 与 `model_toggle` 手动单点开关叠加（任一为禁即禁），但**都优先于**自动冷却；规则不会自愈，重启后从 `state.json` 的 `model_rules` 恢复
 - 规则卡片上的「应用」可一次给一批账号挂/摘同一条规则
 - **积分线（`min_credits`，只对黑名单）**：填 N 后这条黑名单只在账号积分**低于** N 时生效——高积分的号照旧能用这些模型。用来治「同一批号有的还剩几千分、有的只剩几百」：把贵模型圈进一条带积分线的黑名单，低分的号自动不跑，余额涨回来自动恢复，不用改规则（issue #309）。余额未知（新号还没跑过余额刷新）按 0 算，也就是照拦。白名单配积分线会被拒绝：那会变成「低分号只能用这几个」，语义不同，请用黑名单圈出贵模型
@@ -639,8 +635,8 @@ DMG 未公证，首次打开需要右键 →「打开」。
 | **保留积分** | `pool.reserve_credits`（缺省 10）设最低余额：余额**已知**且低于该值的账号停止接单，面板账号行显示「保留积分」标记，避免余额被用到 0 触发上游提醒短信；仍留在池中照常签到/猫猫旅行，充值后自动恢复。`0` = 关闭。另可配 `pool.reserve_credits_soft`（缺省 0 = 关闭）：跌破**软线**只停新会话，已绑定的会话继续烧到 `reserve_credits` 才换号——上游前缀缓存按账号算，会话在临界点被换号要整段重算（上游 #102）。配了 `reserve_credits_by_uid` 的号不受软线约束（「清仓号」照旧烧到底） |
 | **用量页积分历史** | 用量视图新增「积分与 token 按小时」表：每小时列出请求数 / prompt / completion / 合计 token / **扣费积分** / 兑换率（1 积分换多少 token，倒序，最近一小时在最上面），卡片另给窗口内积分合计与兑换率。积分取上游末帧 `usage.credit`，**未观测到的请求不计**（「没测到」≠「没花钱」）；随小时桶一起折叠进日桶，保留 90 天；另给窗口内**总积分**卡片（`usage.credit` 求和，无样本时显示 —） |
 | **模型能力透出** | `/v1/models` 附带 `context_length` / `max_output_tokens` / 工具·视觉·思考能力标记 / 积分倍率等上游真实字段，并声明 `reasoning_supported_efforts` / `reasoning_default_effort`：默认档按 `thinking.*` 策略写成网关**实际生效档**（策略关闭时忠于上游），`can_disable_thinking` 的模型在档位表里追加 `off`，目录只给固定档的模型声明为单档 |
-| **models.dev 形状能力声明** | 上一条之外，`/v1/models` 每条再**追加**一组 models.dev 词表字段，给只认这套词的客户端（magpie 等）读：`modalities`（`input` 按 `supports_images` 给 `["text"]` 或 `["text","image"]`；`output` 对话模型恒 `["text"]`、出图模型 `["image"]`）、`limit`（`context`/`output` 直接搬同一轮的 `context_length`/`max_output_tokens`，缺哪个省哪个，**不拿 1M/131072 兜底**）、`tool_call`、`reasoning`、`reasoning_options`（档位取 `reasoning_supported_efforts` 去掉 `off`；有 `off` 或 `can_disable_thinking` 时补 `{"type":"toggle"}`）。**纯追加**：既有键一个字节都不改（`cn:` 前缀、`object`、`created`、`owned_by` 照旧），无数据源的字段（`cost`/`attachment`/`structured_output`/`knowledge`/`release_date`）一律不写——客户端按「字段在不在」判能力，编造比缺失更糟。另加 `supported_reasoning_levels`（`[{"effort":"low"},…]`）：**这是本组里唯一不属于 models.dev 词表的键**，因为 magpie 解析厂商列表时只认它（`internal/catalog/live.go:704` 的 `liveModel.Levels`），「关闭思考」按其 `EffortRank` 写成 `none` 而不是 `off`，出图与无档位模型整键不写。不认这些键的客户端按 JSON 惯例忽略。面板自己的 `/panel/api/models` 不受影响，仍是网关形状 |
-| **Codex 原生模型目录（issue #406）** | `GET /codex/models`（Bearer，同 `api_key`）：返回 Codex 的 `ModelsResponse` 形状 `{"models":[...]}`，供 Codex 桌面端 `model_catalog_url` 直接拉取（Codex 拒绝重定向、且不是 `/v1/models` 的 `{"object":"list","data":[...]}` 形状）。每条由同一份 `modelList()` 投影：`slug` 保留 `cn:` / `global:` 前缀，隐藏/白名单/整体不可用模型已在那层过滤，出图与视频条目剔除；`context_window` 只在有 `context_length` 时写，`input_modalities` 只看 `supports_images`，思考档位取 `reasoning_supported_efforts`（`off` 折成 Codex 的 `none`）。`client_version` 查询参数只做档位兼容：缺省或 `< 0.138.0` 时过滤到各版本通用的 `none/minimal/low/medium/high/xhigh`，否则保留自定义档（如 `max`）。按 `rust-v0.140.0`~`rust-v0.162.1` 的 `ModelInfo` 带齐必填字段（`shell_type: shell_command`、`support_verbosity: false`、`truncation_policy`、`base_instructions` 及旧版要求的 `supports_reasoning_summaries` / `supports_parallel_tool_calls`）；不声明 `web_search` / `apply_patch` 等服务端工具，也不编造上下文。`/v1/models` 与 `/v1/responses` 不受影响 |
+| **models.dev 形状能力声明** | 上一条之外，`/v1/models` 每条再**追加**一组 models.dev 词表字段，给只认这套词的客户端（magpie 等）读：`modalities`（`input` 按 `supports_images` 给 `["text"]` 或 `["text","image"]`；`output` 对话模型恒 `["text"]`、出图模型 `["image"]`）、`limit`（`context`/`output` 直接搬同一轮的 `context_length`/`max_output_tokens`，缺哪个省哪个，**不拿 1M/131072 兜底**）、`tool_call`、`reasoning`、`reasoning_options`（档位取 `reasoning_supported_efforts` 去掉 `off`；有 `off` 或 `can_disable_thinking` 时补 `{"type":"toggle"}`）。**纯追加**：既有键一个字节都不改（模型 id 为当前入口域裸名，`object`、`created`、`owned_by` 照旧），无数据源的字段（`cost`/`attachment`/`structured_output`/`knowledge`/`release_date`）一律不写——客户端按「字段在不在」判能力，编造比缺失更糟。另加 `supported_reasoning_levels`（`[{"effort":"low"},…]`）：**这是本组里唯一不属于 models.dev 词表的键**，因为 magpie 解析厂商列表时只认它（`internal/catalog/live.go:704` 的 `liveModel.Levels`），「关闭思考」按其 `EffortRank` 写成 `none` 而不是 `off`，出图与无档位模型整键不写。不认这些键的客户端按 JSON 惯例忽略。面板自己的 `/panel/api/models` 不受影响，仍是网关形状 |
+| **Codex 原生模型目录（issue #406）** | `GET /codex/models`（Bearer，同 `api_key`）：返回 Codex 的 `ModelsResponse` 形状 `{"models":[...]}`，供 Codex 桌面端 `model_catalog_url` 直接拉取（Codex 拒绝重定向、且不是 `/v1/models` 的 `{"object":"list","data":[...]}` 形状）。每条由同一份 `modelList()` 投影：`slug` 为当前入口域裸名（不再带 `cn:` / `global:` 前缀），隐藏/白名单/整体不可用模型已在那层过滤，出图与视频条目剔除；`context_window` 只在有 `context_length` 时写，`input_modalities` 只看 `supports_images`，思考档位取 `reasoning_supported_efforts`（`off` 折成 Codex 的 `none`）。`client_version` 查询参数只做档位兼容：缺省或 `< 0.138.0` 时过滤到各版本通用的 `none/minimal/low/medium/high/xhigh`，否则保留自定义档（如 `max`）。按 `rust-v0.140.0`~`rust-v0.162.1` 的 `ModelInfo` 带齐必填字段（`shell_type: shell_command`、`support_verbosity: false`、`truncation_policy`、`base_instructions` 及旧版要求的 `supports_reasoning_summaries` / `supports_parallel_tool_calls`）；不声明 `web_search` / `apply_patch` 等服务端工具，也不编造上下文。`/v1/models` 与 `/v1/responses` 不受影响 |
 | **安全加固** | 常量时间密钥比较（`internal/httpauth`）、CSP 与安全响应头、UID 白名单防路径穿越、前端属性转义修复 |
 | **入站请求体上限（OOM 护栏）** | `server.max_payload_bytes`（默认 64 MiB，允许 8–512 MiB）：读体是 `io.ReadAll` 无界的，一次几百 MB 的上传就能把网关连同伴生面板一起 OOM。超限**先排空有限字节再回** `413 payload_too_large`（不排空则 net/http 关连接，客户端只看到 connection reset）；OpenAI / Anthropic 两种入口各回各自形状。上限刻意远高于真实会话（多图长会话实测几 MB 量级），**不做大请求预拦截**——8 MiB 那种紧上限曾因多图长会话被移除 |
 | **11140 风控连坐保护** | 11140 的两种形态都认（英文 `request illegal` / 中文「账号存在异常行为，已被限制使用」与 `unusual activity`；**code + 文案必须同时成立**，否则会把同 code 的模型级限流误判成账号终态）。命中**就地停手、不换号**——原来的「禁用该号 + 立刻换下一个」会让一个请求顺着轮转把整池账号逐个送进风控；同一 15 分钟窗内 ≥2 个不同账号被限制 → 全池暂停派发 `upstream.restriction_hold_seconds`（默认 1800s；0 = 只停手不暂停），期间 `503 account_restricted_hold` + `Retry-After` |

@@ -43,6 +43,22 @@ func TestConfigExampleIsValid(t *testing.T) {
 	if c.Pool.ModelFallback == nil {
 		t.Error("pool.model_fallback 示例应存在（空对象即可），否则用户不知道有这张表")
 	}
+	// 入口化 gateway 节（#19）：四个字段与说明都必须在示例里可见；默认值保持
+	// default_realm=cn、api_keys 为空、回退关闭、新配置旧前缀兼容关闭。
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.APIKeys == nil ||
+		c.Gateway.RealmFallbackEnabled || c.Gateway.LegacyModelPrefix {
+		t.Errorf("gateway 示例默认值不符: %+v", c.Gateway)
+	}
+	rawStr := string(raw)
+	for _, k := range []string{
+		`"_default_realm_comment"`, `"_api_keys_comment"`, `"_api_keys_example"`,
+		`"_realm_fallback_enabled_comment"`, `"_legacy_model_prefix_comment"`,
+		`"realm_fallback_enabled"`, `"legacy_model_prefix"`, `"api_keys"`,
+	} {
+		if !strings.Contains(rawStr, k) {
+			t.Errorf("config.example.json gateway 示例缺少 %s", k)
+		}
+	}
 	// models.allowed（issue #68）：示例必须是存在的数组（仿上方各项的「示例可见」
 	// 口径）。空数组解析为非 nil 空切片；nil = 键缺失，用户无从发现白名单配置。
 	if c.Models.Allowed == nil {
