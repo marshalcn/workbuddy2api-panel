@@ -66,6 +66,9 @@ type Config struct {
 
 	// Live 运行期可变配置（在线改配置立即生效）。
 	Live *livecfg.Holder
+	// SetGatewayDefaultRealm 校验、原子持久化并热更新网关默认域（由 main 注入；
+	// nil 时尝试用 LoadConfig+SaveConfig 完成同样路径，均不可用则返回 501）。
+	SetGatewayDefaultRealm func(realm string) error
 
 	// ConfigPath config.json 路径与加载器（配置页读写用）。
 	// LoadConfig 返回解析后的配置对象（前端展示/校验用，具体类型由 main 注入的闭包决定）；
@@ -438,6 +441,8 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("POST /panel/api/model_effort", p.setModelEffort)
 	p.mux.HandleFunc("GET /panel/api/model_rules_config", p.getModelRulesConfig)
 	p.mux.HandleFunc("POST /panel/api/model_rules_config", p.saveModelRulesConfig)
+	p.mux.HandleFunc("GET /panel/api/gateway/overview", p.gatewayOverview)
+	p.mux.HandleFunc("POST /panel/api/gateway/default_realm", p.setGatewayDefaultRealm)
 	p.mux.HandleFunc("GET /panel/api/update", p.updateStatus)
 	p.mux.HandleFunc("POST /panel/api/update/check", p.checkUpdate)
 	p.mux.HandleFunc("POST /panel/api/update/install", p.installUpdate)

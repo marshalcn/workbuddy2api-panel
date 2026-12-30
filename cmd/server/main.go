@@ -638,6 +638,22 @@ func main() {
 		Updater:         updateManager,
 		PollIntervalSec: cfg.Panel.PollIntervalSec,
 		Live:            live,
+		// 默认域切换：经同一条校验→原子落盘→热应用路径（configSaveMu 串行化），
+		// 只提交 gateway.default_realm，mergeConfigMaps 保留其它配置与未知键。
+		SetGatewayDefaultRealm: func(realm string) error {
+			configSaveMu.Lock()
+			defer configSaveMu.Unlock()
+			patch, _ := json.Marshal(map[string]any{
+				"gateway": map[string]any{"default_realm": realm},
+			})
+			if _, err := saveConfig(patch, *cfgPath, live, p, up, sch, gw, pn, cfg); err != nil {
+				return err
+			}
+			if saved, loadErr := Load(*cfgPath); loadErr == nil {
+				updateManager.Configure(updateSettingsFrom(saved))
+			}
+			return nil
+		},
 		// 模型上限探测数据（scripts/probe_max_tokens.py --panel-out 写入）：
 		// 与 state 文件同目录，缺省 data/output_probes.json。
 		ProbeFile: stateSibling(cfg.StateFile, "output_probes.json"),
