@@ -337,8 +337,455 @@
       });
   }
 
+
+  /* ── 入口密钥管理（#14）──────────────────────────────────────────────
+     列表默认只渲染 masked/key_masked，绝不把密钥原文写进 DOM 属性/日志；
+     reveal/copy 才显式向 /gateway/keys/{id}/reveal 取明文（只保存在页面内存
+     revealedKeys 中，隐藏/删除/刷新即清除）。管理密钥行只读、无删除/编辑入口。 */
+  var keysPayload = null;
+  var keysError = '';
+  var keysLoaded = false;
+  var keysLoading = false;
+  var revealedKeys = Object.create(null);
+  var editingKeyID = null;
+  var keyFormOpen = false;
+  var keyFormBusy = false;
+
+  function entryKeyEntries(data) {
+    if (!data) return [];
+    if (Array.isArray(data.entry_keys)) return data.entry_keys.slice();
+    var list = Array.isArray(data.keys) ? data.keys : [];
+    return list.filter(function (k) { return k && !k.is_admin && !k.admin; });
+  }
+
+  function entryAdminKey(data) {
+    if (!data) return null;
+    if (data.admin_key) return data.admin_key;
+    if (data.management_key) return data.management_key;
+    var list = Array.isArray(data.keys) ? data.keys : [];
+    for (var i = 0; i < list.length; i++) if (list[i] && (list[i].is_admin || list[i].admin)) return list[i];
+    return null;
+  }
+
+  function entryKeyRealmText(k) {
+    var r = normalizeRealm(k && k.realm, false);
+    return r ? realmLabel(r) : '跟随默认域';
+  }
+
+  function entryKeyLimitsText(k) {
+    var models = Array.isArray(k.models) ? k.models : [];
+    var accounts = Array.isArray(k.accounts) ? k.accounts : [];
+    var max = Number(k.max_concurrent || 0);
+    var daily = Number(k.daily_credit_limit || 0);
+    return '<div class="entry-key-limits">' +
+      '<div><b>模型：</b>' + (models.length ? models.map(escapeHTML).join(', ') : '不限') + '</div>' +
+      '<div><b>账号：</b>' + (accounts.length ? accounts.map(escapeHTML).join(', ') : '不限') + '</div>' +
+      '<div><b>并发：</b>' + (max > 0 ? fmtNum(max) : '不限') + ' · <b>每日 credit：</b>' + (daily > 0 ? String(daily) : '不限') + '</div>' +
+      '</div>';
+  }
+
+  function entryKeyActionsHTML(k) {
+    var id = escapeHTML(k.id);
+    var revealed = Object.prototype.hasOwnProperty.call(revealedKeys, k.id);
+    return '<div class="entry-key-actions">' +
+      '<button type="button" class="xs" data-key-act="' + (revealed ? 'hide' : 'reveal') + '" data-key-id="' + id + '">' + (revealed ? '隐藏明文' : '显示明文') + '</button>' +
+      '<button type="button" class="xs" data-key-act="copy" data-key-id="' + id + '">复制</button>' +
+      '<button type="button" class="xs" data-key-act="edit" data-key-id="' + id + '">编辑</button>' +
+      '<button type="button" class="xs" data-key-act="toggle" data-key-id="' + id + '">' + (k.enabled ? '停用' : '启用') + '</button>' +
+      '<button type="button" class="xs ghost danger" data-key-act="delete" data-key-id="' + id + '">删除</button>' +
+      '</div>';
+  }
+
+  function entryKeyRowHTML(k, isAdmin) {
+    if (isAdmin) {
+      var adminMasked = k.masked || k.key_masked || '';
+      return '<tr class="entry-key-admin-row" data-key-id="' + escapeHTML(k.id || '__admin__') + '" data-admin="true">' +
+        '<td><div class="entry-key-name">' + escapeHTML(k.name || '管理密钥') + '</div>' +
+          '<div class="entry-key-id">' + escapeHTML(k.id || '__admin__') + '</div>' +
+          '<div class="entry-key-badges"><span class="entry-badge entry-badge-admin">管理密钥</span><span class="entry-badge entry-badge-disabled">不可删除</span></div></td>' +
+        '<td><code class="entry-key-secret">' + escapeHTML(adminMasked) + '</code>' +
+          '<div class="entry-key-id">由配置文件 api_key / WB2A_API_KEY 维护，不可在入口密钥列表修改或删除</div></td>' +
+        '<td><span class="entry-badge entry-badge-realm">跟随默认域</span></td>' +
+        '<td><span class="entry-badge entry-badge-enabled">启用</span></td>' +
+        '<td colspan="3"><div class="entry-key-limits">可管理面板并调用推理；管理密钥不绑定域，列表中只读标记。</div></td>' +
+        '<td><span class="note">不可删除</span></td>' +
+        '</tr>';
+    }
+    var id = escapeHTML(k.id);
+    var revealed = Object.prototype.hasOwnProperty.call(revealedKeys, k.id);
+    var masked = k.masked || k.key_masked || '';
+    var secretHtml = revealed
+      ? '<code class="entry-key-plain" data-entry-plain="' + id + '">' + escapeHTML(revealedKeys[k.id]) + '</code>'
+      : '<code class="entry-key-secret" data-entry-masked="' + id + '">' + escapeHTML(masked) + '</code>';
+    var statusBadge = k.enabled
+      ? '<span class="entry-badge entry-badge-enabled">启用</span>'
+      : '<span class="entry-badge entry-badge-disabled">已停用</span>';
+    var realmBadge = '<span class="entry-badge entry-badge-realm">' + escapeHTML(entryKeyRealmText(k)) + '</span>';
+    return '<tr data-key-id="' + id + '">' +
+      '<td><div class="entry-key-name">' + escapeHTML(k.name || '(未命名密钥)') + '</div>' +
+        '<div class="entry-key-id">' + id + '</div>' +
+        '<div class="entry-key-badges">' + statusBadge + '</div></td>' +
+      '<td>' + secretHtml + '<div class="entry-key-badges">' + realmBadge + '</div></td>' +
+      '<td>' + entryKeyLimitsText(k) + '</td>' +
+      '<td>' + entryKeyActionsHTML(k) + '</td>' +
+      '</tr>';
+  }
+
+  function entryKeysHTML(data) {
+    if (keysError && !data) {
+      return '<div class="entry-error" role="alert">读取入口密钥失败：' + escapeHTML(keysError) + '（点击右上角「刷新」重试）</div>';
+    }
+    if (!keysLoaded && !data) {
+      return '<div class="entry-loading">读取入口密钥中…</div>';
+    }
+    data = data || {};
+    var errBanner = keysError
+      ? '<div class="entry-error" role="alert">读取入口密钥失败：' + escapeHTML(keysError) + '（显示上次列表；可点右上角「刷新」重试）</div>'
+      : '';
+    var entries = entryKeyEntries(data);
+    var admin = entryAdminKey(data);
+    var deleted = Array.isArray(data.deleted_keys) ? data.deleted_keys : [];
+    var rows = '';
+    if (admin) rows += entryKeyRowHTML(admin, true);
+    rows += entries.map(function (k) { return entryKeyRowHTML(k, false); }).join('');
+    if (!rows) {
+      rows = '<tr><td colspan="4"><div class="empty"><div class="big">还没有入口密钥</div>点击右上角「新建入口密钥」创建第一把；入口密钥只能调用推理端点，不能访问管理面板</div></td></tr>';
+    }
+    var html = errBanner + '<div class="entry-key-list-head">' +
+      '<span>入口密钥 ' + entries.length + ' 把</span>' +
+      '<span class="note">' + (admin ? '管理密钥已配置并在列表中标记' : '尚未配置管理密钥') + '</span>' +
+      '</div>' +
+      '<div class="tbl-wrap"><table class="acc entry-keys-table">' +
+      '<thead><tr><th>名称 / id</th><th>密钥（默认脱敏）</th><th>限制与作用域</th><th>操作</th></tr></thead>' +
+      '<tbody id="entryKeyRows">' + rows + '</tbody></table></div>';
+    if (deleted.length) {
+      html += '<details class="entry-key-deleted"><summary>已软删除密钥（保留身份/名称/域/时间，用于历史归属） · ' + deleted.length + ' 条</summary>' +
+        deleted.map(function (d) {
+          return '<div class="entry-key-del-row" data-deleted-key-id="' + escapeHTML(d.id || '') + '">' +
+            escapeHTML(d.name || '(未命名)') + ' <code>' + escapeHTML(d.id || '') + '</code>' +
+            ' · ' + escapeHTML(realmLabel(d.realm || 'all') === '全部' ? '跟随默认域' : realmLabel(d.realm)) +
+            (d.created_at ? ' · 创建 ' + escapeHTML(d.created_at) : '') +
+            (d.deleted_at ? ' · 删除 ' + escapeHTML(d.deleted_at) : '') + '</div>';
+        }).join('') + '</details>';
+    }
+    return html;
+  }
+
+  function renderEntryKeysUI() {
+    if (typeof document === 'undefined') return;
+    var box = document.getElementById('entryKeysBox');
+    if (!box) return;
+    var list = document.getElementById('entryKeysList');
+    if (list) list.innerHTML = entryKeysHTML(keysPayload);
+    var note = document.getElementById('entryKeysNote');
+    if (note) {
+      if (keysError && !keysPayload) note.textContent = '读取失败';
+      else if (keysPayload) note.textContent = entryKeyEntries(keysPayload).length + ' 把入口密钥';
+      else note.textContent = '读取中…';
+    }
+    var wrap = document.getElementById('entryKeyFormWrap');
+    if (wrap) wrap.hidden = !keyFormOpen;
+  }
+
+  function applyKeysPayload(resp) {
+    if (resp && typeof resp === 'object' && (Array.isArray(resp.entry_keys) || Array.isArray(resp.keys))) {
+      keysPayload = resp;
+      keysLoaded = true;
+      keysError = '';
+      return true;
+    }
+    return false;
+  }
+
+  function refreshGatewayKeys(quiet) {
+    if (keysLoading) return Promise.resolve(keysPayload);
+    keysLoading = true;
+    return Promise.resolve()
+      .then(function () { return entryApi('gateway/keys'); })
+      .then(function (d) {
+        keysPayload = d || {};
+        keysLoaded = true;
+        keysError = '';
+        renderEntryKeysUI();
+        return keysPayload;
+      })
+      .catch(function (e) {
+        keysError = (e && e.message) ? e.message : '读取入口密钥失败';
+        renderEntryKeysUI();
+        if (!quiet) notify('读取入口密钥失败：' + keysError, 'err');
+        throw e;
+      })
+      .finally(function () { keysLoading = false; });
+  }
+
+  function entryKeyByID(id) {
+    var entries = entryKeyEntries(keysPayload);
+    for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].id === id) return entries[i];
+    return null;
+  }
+
+  function splitEntryKeyList(raw) {
+    return String(raw == null ? '' : raw).split(/[\s,，;；]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+  }
+
+  function showEntryKeyFormError(msg) {
+    var err = typeof document !== 'undefined' ? document.getElementById('entryKeyFormError') : null;
+    if (err) {
+      err.textContent = String(msg || '');
+      err.hidden = !msg;
+    }
+    if (msg && typeof root.toast === 'function') root.toast('保存失败：' + msg, 'err');
+  }
+
+  function openEntryKeyForm(key) {
+    if (typeof document === 'undefined') return;
+    editingKeyID = key && key.id ? key.id : null;
+    keyFormOpen = true;
+    var wrap = document.getElementById('entryKeyFormWrap');
+    if (wrap) wrap.hidden = false;
+    var title = document.getElementById('entryKeyFormTitle');
+    if (title) title.textContent = editingKeyID ? '编辑入口密钥' : '新建入口密钥';
+    var setVal = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+    setVal('entryKeyName', key && key.name ? key.name : '');
+    setVal('entryKeySecret', '');
+    var secretEl = document.getElementById('entryKeySecret');
+    if (secretEl) {
+      secretEl.placeholder = editingKeyID ? '留空保持原密钥不变' : '留空自动生成高强度密钥';
+    }
+    var hint = document.getElementById('entryKeySecretHint');
+    if (hint) hint.textContent = editingKeyID
+      ? '留空保持原密钥不变；填写则替换为新的手工指定密钥（至少 8 位、不含空白）。'
+      : '留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白）。';
+    var realmEl = document.getElementById('entryKeyRealm');
+    if (realmEl) realmEl.value = normalizeRealm(key && key.realm, false) || '';
+    var enabledEl = document.getElementById('entryKeyEnabled');
+    if (enabledEl) enabledEl.checked = key ? !!key.enabled : true;
+    setVal('entryKeyModels', key && Array.isArray(key.models) ? key.models.join('\n') : '');
+    setVal('entryKeyAccounts', key && Array.isArray(key.accounts) ? key.accounts.join('\n') : '');
+    setVal('entryKeyMaxConcurrent', String(key && Number(key.max_concurrent || 0) > 0 ? key.max_concurrent : 0));
+    setVal('entryKeyDailyLimit', String(key && Number(key.daily_credit_limit || 0) > 0 ? key.daily_credit_limit : 0));
+    showEntryKeyFormError('');
+    if (typeof secretEl.focus === 'function') { try { secretEl.focus(); } catch (e) {} }
+    if (wrap && typeof wrap.scrollIntoView === 'function') { try { wrap.scrollIntoView({ block: 'nearest' }); } catch (e2) {} }
+  }
+
+  function closeEntryKeyForm() {
+    editingKeyID = null;
+    keyFormOpen = false;
+    keyFormBusy = false;
+    var wrap = typeof document !== 'undefined' ? document.getElementById('entryKeyFormWrap') : null;
+    if (wrap) wrap.hidden = true;
+    showEntryKeyFormError('');
+  }
+
+  function collectEntryKeyForm() {
+    var get = function (id) { var el = typeof document !== 'undefined' ? document.getElementById(id) : null; return el ? el.value : ''; };
+    var enabledEl = typeof document !== 'undefined' ? document.getElementById('entryKeyEnabled') : null;
+    var max = Number(get('entryKeyMaxConcurrent') || 0);
+    var daily = Number(get('entryKeyDailyLimit') || 0);
+    if (!isFinite(max) || max < 0) { showEntryKeyFormError('最大并发必须是非负数字'); return null; }
+    if (!isFinite(daily) || daily < 0) { showEntryKeyFormError('每日 credit 上限必须是非负有限数字'); return null; }
+    var realmRaw = String(get('entryKeyRealm') || '').trim();
+    var realm = normalizeRealm(realmRaw, false);
+    if (realmRaw && !realm) { showEntryKeyFormError('绑定域只支持跟随默认 / 国内版 CN / 国际版 Global'); return null; }
+    var body = {
+      name: String(get('entryKeyName') || '').trim(),
+      realm: realm || '',
+      enabled: !!(enabledEl && enabledEl.checked),
+      models: splitEntryKeyList(get('entryKeyModels')),
+      accounts: splitEntryKeyList(get('entryKeyAccounts')),
+      max_concurrent: Math.floor(max),
+      daily_credit_limit: daily,
+    };
+    var secret = String(get('entryKeySecret') || '').trim();
+    if (secret) body.key = secret;
+    return body;
+  }
+
+  function saveEntryKeyForm() {
+    if (keyFormBusy) return Promise.resolve(false);
+    var body = collectEntryKeyForm();
+    if (!body) return Promise.resolve(false);
+    keyFormBusy = true;
+    showEntryKeyFormError('');
+    var btn = typeof document !== 'undefined' ? document.getElementById('entryKeySave') : null;
+    if (btn) btn.disabled = true;
+    var id = editingKeyID;
+    var req = id
+      ? entryApi('gateway/keys/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(body) })
+      : entryApi('gateway/keys', { method: 'POST', body: JSON.stringify(body) });
+    return Promise.resolve(req)
+      .then(function (resp) {
+        if (!applyKeysPayload(resp)) return refreshGatewayKeys(true);
+        renderEntryKeysUI();
+        if (id) delete revealedKeys[id];
+        closeEntryKeyForm();
+        renderEntryKeysUI();
+        notify(id ? '入口密钥已更新并热生效' : '入口密钥已创建并热生效（默认脱敏，点击「显示明文」查看）', 'ok');
+        emit('keys-change', { id: id || (resp && resp.key && resp.key.id) || '', action: id ? 'update' : 'create' });
+        return true;
+      })
+      .catch(function (e) {
+        showEntryKeyFormError((e && e.message) ? e.message : '保存失败');
+        return false;
+      })
+      .finally(function () {
+        keyFormBusy = false;
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function revealEntryKeySecret(id) {
+    return entryApi('gateway/keys/' + encodeURIComponent(id) + '/reveal', { method: 'POST' }).then(function (r) {
+      var sec = String((r && (r.key || r.plaintext)) || '');
+      if (!sec) throw new Error('服务端未返回密钥明文');
+      revealedKeys[id] = sec;
+      return sec;
+    });
+  }
+
+  function toggleRevealEntryKey(id, reveal) {
+    if (!reveal) {
+      delete revealedKeys[id];
+      renderEntryKeysUI();
+      return Promise.resolve(true);
+    }
+    return revealEntryKeySecret(id).then(function () {
+      renderEntryKeysUI();
+      notify('已显示密钥明文，请勿在公共屏幕或日志中泄露', 'ok');
+      return true;
+    }).catch(function (e) {
+      notify('显示密钥明文失败：' + ((e && e.message) || e), 'err');
+      return false;
+    });
+  }
+
+  function copyText(text) {
+    return new Promise(function (resolve, reject) {
+      var nav = root.navigator;
+      if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+        try {
+          Promise.resolve(nav.clipboard.writeText(text)).then(function () { resolve(true); }, function () { reject(new Error('复制失败')); });
+          return;
+        } catch (e) { /* 回落 */ }
+      }
+      try {
+        if (typeof document === 'undefined' || !document.createElement) throw new Error('no document');
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        if (document.body && typeof document.body.appendChild === 'function') document.body.appendChild(ta);
+        if (typeof ta.select === 'function') ta.select();
+        var ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+        if (document.body && typeof document.body.removeChild === 'function') document.body.removeChild(ta);
+        if (ok) resolve(true); else reject(new Error('复制失败，请点击「显示明文」后手动复制'));
+      } catch (e) {
+        reject(new Error('复制失败，请点击「显示明文」后手动复制'));
+      }
+    });
+  }
+
+  function copyEntryKey(id) {
+    var p = revealedKeys[id]
+      ? Promise.resolve(revealedKeys[id])
+      : revealEntryKeySecret(id).then(function (sec) { renderEntryKeysUI(); return sec; });
+    return p.then(function (sec) {
+      return copyText(sec).then(function () {
+        notify('已复制密钥明文到剪贴板', 'ok');
+        return true;
+      });
+    }).catch(function (e) {
+      notify('复制密钥失败：' + ((e && e.message) || e), 'err');
+      return false;
+    });
+  }
+
+  function toggleEntryKey(id) {
+    var k = entryKeyByID(id);
+    if (!k) return Promise.resolve(false);
+    var next = !k.enabled;
+    return entryApi('gateway/keys/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ enabled: next }) })
+      .then(function (resp) {
+        if (!applyKeysPayload(resp)) return refreshGatewayKeys(true);
+        if (!next) delete revealedKeys[id];
+        renderEntryKeysUI();
+        notify(next ? '入口密钥已启用并热生效' : '入口密钥已停用并热生效', 'ok');
+        emit('keys-change', { id: id, action: next ? 'enable' : 'disable' });
+        return true;
+      })
+      .catch(function (e) {
+        notify('切换入口密钥失败：' + ((e && e.message) || e), 'err');
+        renderEntryKeysUI();
+        return false;
+      });
+  }
+
+  function deleteEntryKey(id) {
+    var k = entryKeyByID(id);
+    var name = k && k.name ? k.name : id;
+    var msg = '确认删除入口密钥「' + name + '」？删除为软删除：密钥原文立即抹除且不能再通过鉴权，仅保留身份/名称/域/时间用于历史归属。';
+    if (typeof root.confirm === 'function' && !root.confirm(msg)) return Promise.resolve(false);
+    return entryApi('gateway/keys/' + encodeURIComponent(id), { method: 'DELETE' })
+      .then(function (resp) {
+        if (!applyKeysPayload(resp)) return refreshGatewayKeys(true);
+        delete revealedKeys[id];
+        if (editingKeyID === id) closeEntryKeyForm();
+        renderEntryKeysUI();
+        notify('入口密钥已软删除（原文已抹除，历史归属保留）', 'ok');
+        emit('keys-change', { id: id, action: 'delete' });
+        return true;
+      })
+      .catch(function (e) {
+        notify('删除入口密钥失败：' + ((e && e.message) || e), 'err');
+        renderEntryKeysUI();
+        return false;
+      });
+  }
+
+  function handleEntryKeyAction(act, id) {
+    if (!act || !id) return Promise.resolve(false);
+    if (act === 'reveal') return toggleRevealEntryKey(id, true);
+    if (act === 'hide') return toggleRevealEntryKey(id, false);
+    if (act === 'copy') return copyEntryKey(id);
+    if (act === 'edit') {
+      var k = entryKeyByID(id);
+      if (k) openEntryKeyForm(k);
+      return Promise.resolve(true);
+    }
+    if (act === 'toggle') return toggleEntryKey(id);
+    if (act === 'delete') return deleteEntryKey(id);
+    return Promise.resolve(false);
+  }
+
   function bindRootEvents() {
     if (typeof document === 'undefined') return;
+    var keysBox = document.getElementById('entryKeysBox');
+    var keyForm = document.getElementById('entryKeyForm');
+    if (keysBox) {
+      keysBox.addEventListener('click', function (ev) {
+        var t = ev.target;
+        var add = t && t.closest ? t.closest('#entryKeyAdd') : null;
+        if (add) { openEntryKeyForm(null); return; }
+        var refresh = t && t.closest ? t.closest('#entryKeysRefresh') : null;
+        if (refresh) { refreshGatewayKeys(false).catch(function () {}); return; }
+        var cancel = t && t.closest ? t.closest('#entryKeyCancel') : null;
+        if (cancel) { closeEntryKeyForm(); return; }
+        var act = t && t.closest ? t.closest('[data-key-act]') : null;
+        if (act) {
+          var id = act.getAttribute('data-key-id');
+          var name = act.getAttribute('data-key-act');
+          handleEntryKeyAction(name, id).catch(function () {});
+        }
+      });
+    }
+    if (keyForm) {
+      keyForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        saveEntryKeyForm().catch(function () {});
+      });
+    }
     var mount = document.getElementById('entryGatewayBox');
     if (!mount) return;
     mount.addEventListener('click', function (ev) {
@@ -389,11 +836,14 @@
       if (typeof root.matchMedia === 'function') { /* 无需额外处理，主题由 CSS 变量驱动 */ }
     }
     refreshGatewayOverview(true).catch(function () {});
+    refreshGatewayKeys(true).catch(function () {});
+    renderEntryKeysUI();
   }
 
   function onPanelStart() {
     // app.js start() 在获得有效管理密钥后调用：刷新入口概览（含首次密钥门通过后的补拉）。
     refreshGatewayOverview(true).catch(function () {});
+    refreshGatewayKeys(true).catch(function () {});
   }
 
   root.WB2AEntry = {
@@ -410,6 +860,18 @@
     getOverview: function () { return overview; },
     refreshGatewayOverview: refreshGatewayOverview,
     switchDefaultRealm: switchDefaultRealm,
+    entryKeyRowHTML: entryKeyRowHTML,
+    entryKeysHTML: entryKeysHTML,
+    getKeys: function () { return keysPayload; },
+    refreshGatewayKeys: refreshGatewayKeys,
+    openEntryKeyForm: openEntryKeyForm,
+    closeEntryKeyForm: closeEntryKeyForm,
+    collectEntryKeyForm: collectEntryKeyForm,
+    saveEntryKeyForm: saveEntryKeyForm,
+    toggleRevealEntryKey: toggleRevealEntryKey,
+    copyEntryKey: copyEntryKey,
+    toggleEntryKey: toggleEntryKey,
+    deleteEntryKey: deleteEntryKey,
     onPanelStart: onPanelStart
   };
 

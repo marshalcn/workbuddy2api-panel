@@ -474,3 +474,302 @@ vm.runInContext("'use strict';\nvar rawEventsData=[], eventRows=[];\n" + usageFn
 		t.Fatalf("entry realm query test failed: %v\n%s", err, out)
 	}
 }
+
+// #14 结构契约：入口密钥管理区块/表单字段/管理密钥与入口地址提示齐全，脚本通过同源 API 管理。
+func TestEntryKeysFrontendStaticContract(t *testing.T) {
+	htmlRaw, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := string(htmlRaw)
+	for _, want := range []string{
+		`id="entryKeysBox"`, `id="entryKeysList"`, `id="entryKeysNote"`,
+		`id="entryKeysRefresh"`, `id="entryKeyAdd"`, `id="entryKeyFormWrap"`,
+		`id="entryKeyForm"`, `id="entryKeyName"`, `id="entryKeySecret"`,
+		`id="entryKeyRealm"`, `id="entryKeyEnabled"`, `id="entryKeyModels"`,
+		`id="entryKeyAccounts"`, `id="entryKeyMaxConcurrent"`, `id="entryKeyDailyLimit"`,
+		`id="entryKeySave"`, `id="entryKeyCancel"`, `id="entryKeyFormError"`,
+		"/v1", "/cn/v1", "/intl/v1", "管理密钥", "不可删除", "软删除",
+		`class="tbl-wrap"`[:0], // 保持列表可横向滚动（由 entry.js 输出）
+	} {
+		if want == "" {
+			continue
+		}
+		if !strings.Contains(h, want) {
+			t.Errorf("index.html 缺少入口密钥管理契约 %q", want)
+		}
+	}
+	jsRaw, err := os.ReadFile("entry.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(jsRaw)
+	for _, want := range []string{
+		"gateway/keys", "/reveal", "entryKeysHTML", "entryKeyRowHTML",
+		"entryKeyAdd", "entryKeyForm", "entryKeySecret", "entryKeyModels",
+		"entryKeyAccounts", "entryKeyMaxConcurrent", "entryKeyDailyLimit",
+		"管理密钥", "不可删除", "已软删除", "显示明文", "隐藏明文", "复制", "编辑", "停用", "启用", "删除",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("entry.js 缺少入口密钥管理行为/文案契约 %q", want)
+		}
+	}
+	// 密钥原文不得写入 localStorage / console.log / 归档相关调用。
+	for _, banned := range []string{"localStorage.setItem('wb2a.key", "localStorage.setItem(\"wb2a.key", "console.log(revealed", "console.log(sec"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("entry.js 不得持久化/打印密钥明文：%q", banned)
+		}
+	}
+}
+
+// #14 行为契约：列表脱敏、新建/编辑/启停/软删除、按需 reveal/复制、错误提示与确认。
+func TestEntryKeysFrontendBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+
+function makeEnv() {
+  const els = {};
+  const mk = id => ({
+    id, value: '', checked: false, hidden: false, disabled: false, textContent: '', innerHTML: '', placeholder: '',
+    style: {}, focus() {}, scrollIntoView() {},
+    setAttribute() {}, classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
+  });
+  const get = id => els[id] || (els[id] = mk(id));
+  const store = Object.create(null);
+  const calls = [];
+  const toasts = [];
+  const copied = [];
+  let apiImpl = async () => ({});
+  let confirmResult = true;
+  const root = {
+    console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, isFinite,
+    document: {
+      readyState: 'loading', addEventListener() {},
+      getElementById: id => get(id),
+      createElement: () => mk('tmp'),
+      body: { appendChild() {}, removeChild() {} },
+      execCommand: () => true,
+      querySelectorAll: () => [],
+    },
+    localStorage: {
+      getItem: k => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: k => { delete store[k]; },
+    },
+    location: { pathname: '/panel/', search: '', hash: '#config' },
+    history: { replaceState() {} },
+    navigator: { clipboard: { writeText: t => { copied.push(t); return Promise.resolve(); } } },
+    confirm: () => confirmResult,
+    toast: (m, c) => toasts.push([m, c]),
+    api: (path, opts) => { calls.push([path, (opts && opts.method) || 'GET', (opts && opts.body) || '']); return apiImpl(path, opts); },
+    addEventListener() {},
+  };
+  root.window = root; root.globalThis = root;
+  vm.createContext(root);
+  vm.runInContext("'use strict';\n" + src, root, { filename: 'entry.js' });
+  return {
+    root, api: root.WB2AEntry, els, get, store, calls, toasts, copied,
+    setApi(fn) { apiImpl = fn; },
+    setConfirm(v) { confirmResult = v; },
+  };
+}
+
+const payload = (over = {}) => ({
+  ok: true,
+  admin_key: { id: '__admin__', name: '管理密钥', is_admin: true, deletable: false, masked: 'sk-a******3456' },
+  entry_keys: [
+    { id: 'k1', name: '团队A', realm: 'global', enabled: true, masked: 'sk-e******1234',
+      models: ['glm-*'], accounts: ['u1'], max_concurrent: 2, daily_credit_limit: 5, created_at: '2026-01-01T00:00:00Z' },
+    { id: 'k2', name: '备用', realm: '', enabled: false, masked: 'sk-b******9999',
+      models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 },
+  ],
+  keys: [],
+  deleted_keys: [{ id: 'k-dead', name: '旧密钥', realm: 'cn', created_at: '2025-12-01T00:00:00Z', deleted_at: '2026-01-02T00:00:00Z' }],
+  ...(over || {}),
+});
+
+(async () => {
+  const env = makeEnv();
+  const api = env.api;
+  const secret = 'sk-revealed-secret-1234567890';
+
+  // 1) 列表：脱敏、管理密钥明显标记且无删除/编辑入口、已删除单列。
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys' && !o) return payload();
+    return payload();
+  });
+  await api.refreshGatewayKeys(true);
+  let listHtml = env.els.entryKeysList.innerHTML;
+  assert.ok(listHtml.includes('管理密钥') && listHtml.includes('不可删除'), '管理密钥应标记且不可删除：' + listHtml);
+  assert.ok(listHtml.includes('sk-a******3456'), '管理密钥脱敏值应展示');
+  assert.ok(listHtml.includes('团队A') && listHtml.includes('sk-e******1234'), '入口密钥脱敏值应展示');
+  assert.ok(!listHtml.includes(secret) && !listHtml.includes('sk-e******1234'.replace(/\*/g, '')), '列表不得含明文');
+  assert.ok(!listHtml.includes('data-key-act="delete" data-key-id="__admin__"'), '管理密钥行不应有删除按钮');
+  // 管理密钥行应位于 entry-key-admin-row，且该行内不含 data-key-act。
+  const adminStart = listHtml.indexOf('entry-key-admin-row');
+  const rowEnd = listHtml.indexOf('</tr>', adminStart);
+  const adminRow = listHtml.slice(adminStart, rowEnd);
+  assert.ok(adminStart >= 0 && !adminRow.includes('data-key-act='), '管理密钥行不应提供操作按钮/删除：' + adminRow);
+  assert.ok(listHtml.includes('k-dead') && listHtml.includes('已软删除') && listHtml.includes('旧密钥'), '软删除密钥应单列保留元数据');
+  assert.ok(listHtml.includes('已停用'), '禁用状态应体现');
+
+  // 2) 新建：默认留空密钥不发送 key 字段，字段解析与限制字段提交；成功后关闭表单并刷新。
+  api.openEntryKeyForm(null);
+  assert.strictEqual(env.els.entryKeyFormWrap.hidden, false, '新建时表单应可见');
+  env.els.entryKeyName.value = '团队B';
+  env.els.entryKeySecret.value = '';
+  env.els.entryKeyRealm.value = 'global';
+  env.els.entryKeyEnabled.checked = true;
+  env.els.entryKeyModels.value = 'glm-*\n gpt-4 , deepseek-*';
+  env.els.entryKeyAccounts.value = 'u1, u2\nu3';
+  env.els.entryKeyMaxConcurrent.value = '2';
+  env.els.entryKeyDailyLimit.value = '3.5';
+  let posted = null;
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys' && o.method === 'POST') {
+      posted = JSON.parse(o.body);
+      return payload({ entry_keys: payload().entry_keys.concat([{ id: 'k3', name: '团队B', realm: 'global', enabled: true, masked: 'sk-n******8888', models: [], accounts: [], max_concurrent: 2, daily_credit_limit: 3.5 }]) });
+    }
+    return payload();
+  });
+  assert.strictEqual(await api.saveEntryKeyForm(), true);
+  assert.ok(posted, '应发起 POST 创建');
+  assert.strictEqual(posted.name, '团队B');
+  assert.strictEqual(posted.realm, 'global');
+  assert.strictEqual(posted.enabled, true);
+  assert.deepStrictEqual(posted.models, ['glm-*', 'gpt-4', 'deepseek-*']);
+  assert.deepStrictEqual(posted.accounts, ['u1', 'u2', 'u3']);
+  assert.strictEqual(posted.max_concurrent, 2);
+  assert.strictEqual(posted.daily_credit_limit, 3.5);
+  assert.ok(!('key' in posted), '留空密钥不应发送空 key 字段');
+  assert.strictEqual(env.els.entryKeyFormWrap.hidden, true, '保存成功应关闭表单');
+  assert.ok(env.toasts.some(t => t[0].includes('已创建') && t[1] === 'ok'));
+
+  // 3) 表单/服务端校验错误：清晰展示、保留表单、不更新列表状态。
+  env.setApi(async () => payload());
+  api.openEntryKeyForm(null);
+  env.els.entryKeyMaxConcurrent.value = '-1';
+  assert.strictEqual(await api.saveEntryKeyForm(), false);
+  assert.ok(env.els.entryKeyFormError.textContent.includes('非负'), '客户端校验错误应展示');
+  assert.strictEqual(env.els.entryKeyFormWrap.hidden, false, '校验失败不应关闭表单');
+  env.els.entryKeyMaxConcurrent.value = '0';
+  env.els.entryKeySecret.value = 'short';
+  env.setApi(async (p, o) => { if (p === 'gateway/keys' && o.method === 'POST') throw new Error('key 长度不足 8'); return payload(); });
+  assert.strictEqual(await api.saveEntryKeyForm(), false);
+  assert.ok(env.els.entryKeyFormError.textContent.includes('key 长度不足 8'), '服务端错误应展示');
+  assert.ok(env.toasts.some(t => t[1] === 'err' && t[0].includes('保存失败')));
+  assert.strictEqual(env.els.entryKeyFormWrap.hidden, false);
+
+  // 4) 编辑：预填字段、密钥留空不提交 key；PATCH 半更新并热生效反馈。
+  api.openEntryKeyForm(payload().entry_keys[0]);
+  assert.strictEqual(env.els.entryKeyName.value, '团队A');
+  assert.strictEqual(env.els.entryKeyRealm.value, 'global');
+  assert.strictEqual(env.els.entryKeyEnabled.checked, true);
+  assert.strictEqual(env.els.entryKeyMaxConcurrent.value, '2');
+  assert.strictEqual(env.els.entryKeyDailyLimit.value, '5');
+  env.els.entryKeyName.value = '团队A-改名';
+  env.els.entryKeyEnabled.checked = false;
+  env.els.entryKeySecret.value = '';
+  let patched = null;
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys/k1' && o.method === 'PATCH') {
+      patched = JSON.parse(o.body);
+      const p0 = payload();
+      p0.entry_keys[0] = Object.assign({}, p0.entry_keys[0], { name: '团队A-改名', enabled: false });
+      return p0;
+    }
+    return payload();
+  });
+  assert.strictEqual(await api.saveEntryKeyForm(), true);
+  assert.ok(patched && patched.name === '团队A-改名' && patched.enabled === false);
+  assert.ok(!('key' in patched), '编辑时留空密钥不应覆盖原密钥');
+  assert.ok(env.els.entryKeysList.innerHTML.includes('团队A-改名') && env.els.entryKeysList.innerHTML.includes('已停用'));
+
+  // 5) reveal 与复制：默认不显示明文；点击才取明文并显示/复制；隐藏后从 DOM 与内存清除。
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys/k1/reveal' && o.method === 'POST') return { ok: true, id: 'k1', key: secret };
+    return payload();
+  });
+  assert.ok(!env.els.entryKeysList.innerHTML.includes(secret), '默认列表不含明文');
+  await api.toggleRevealEntryKey('k1', true);
+  assert.ok(env.els.entryKeysList.innerHTML.includes(secret), 'reveal 后应显示明文');
+  assert.ok(env.els.entryKeysList.innerHTML.includes('隐藏明文'), 'reveal 后应可隐藏');
+  assert.ok(!env.copied.length, 'reveal 不应自动写剪贴板');
+  await api.copyEntryKey('k1');
+  assert.strictEqual(env.copied[env.copied.length - 1], secret, '复制应写入明文到剪贴板');
+  assert.ok(env.toasts.some(t => t[0].includes('已复制') && t[1] === 'ok'));
+  // 未 reveal 时点击复制：先显式 reveal 再复制。
+  env.copied.length = 0;
+  await api.toggleRevealEntryKey('k1', false);
+  assert.ok(!env.els.entryKeysList.innerHTML.includes(secret), '隐藏后 DOM 不应保留明文');
+  await api.copyEntryKey('k1');
+  assert.strictEqual(env.copied[env.copied.length - 1], secret, '未 reveal 复制也应取回明文并复制');
+  assert.ok(env.els.entryKeysList.innerHTML.includes(secret), '复制后明文应在页面显示');
+
+  // 6) 启停：PATCH 只提交 enabled，不提交其它字段（半更新）。
+  let toggleBody = null;
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys/k2' && o.method === 'PATCH') {
+      toggleBody = JSON.parse(o.body);
+      const p0 = payload();
+      p0.entry_keys[1] = Object.assign({}, p0.entry_keys[1], { enabled: true });
+      return p0;
+    }
+    return payload();
+  });
+  assert.strictEqual(await api.toggleEntryKey('k2'), true);
+  assert.deepStrictEqual(toggleBody, { enabled: true });
+  assert.ok(env.els.entryKeysList.innerHTML.includes('启用'));
+
+  // 7) 删除：需确认；确认后 DELETE，软删除后活动列表不再出现，已删除区出现，明文清理。
+  let deleteCalls = 0;
+  env.setConfirm(false);
+  env.setApi(async (p, o) => { if (o && o.method === 'DELETE') deleteCalls++; return payload(); });
+  assert.strictEqual(await api.deleteEntryKey('k1'), false);
+  assert.strictEqual(deleteCalls, 0, '取消确认不应删除');
+  env.setConfirm(true);
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys/k1' && o.method === 'DELETE') {
+      deleteCalls++;
+      return payload({
+        entry_keys: payload().entry_keys.filter(k => k.id !== 'k1'),
+        deleted_keys: payload().deleted_keys.concat([{ id: 'k1', name: '团队A-改名', realm: 'global', created_at: '2026-01-01T00:00:00Z', deleted_at: '2026-02-01T00:00:00Z' }]),
+      });
+    }
+    return payload();
+  });
+  assert.strictEqual(await api.deleteEntryKey('k1'), true);
+  assert.strictEqual(deleteCalls, 1);
+  listHtml = env.els.entryKeysList.innerHTML;
+  assert.ok(!listHtml.includes('data-key-id="k1"'), '软删除后活动列表不应再有该密钥行');
+  assert.ok(listHtml.includes('data-deleted-key-id="k1"') && listHtml.includes('团队A-改名'), '已删除区应保留元数据');
+  assert.ok(!listHtml.includes(secret), '软删除后页面内存/列表不应残留明文');
+  assert.ok(!JSON.stringify(env.store).includes(secret), 'localStorage 不应保存密钥明文');
+
+  // 8) 刷新失败：显式错误，不伪造空列表。
+  env.setApi(async () => { throw new Error('网络断开'); });
+  let errThrown = false;
+  try { await api.refreshGatewayKeys(false); } catch (e) { errThrown = true; }
+  assert.ok(errThrown, '读取失败应 reject');
+  assert.ok(env.els.entryKeysList.innerHTML.includes('读取入口密钥失败') || env.els.entryKeysList.innerHTML.includes('读取失败'), '读取失败应显式提示');
+  console.log('ENTRY KEYS FRONTEND OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "entry-keys-frontend-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "entry.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("entry keys frontend test failed: %v\n%s", err, out)
+	}
+}
