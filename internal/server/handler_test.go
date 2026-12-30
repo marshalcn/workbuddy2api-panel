@@ -1656,18 +1656,22 @@ func TestModelsEndpoint(t *testing.T) {
 	}
 	found := false
 	for _, m := range data {
-		if m.(map[string]any)["id"] == "cn:glm-5.2" {
+		id := m.(map[string]any)["id"].(string)
+		if strings.Contains(id, ":") {
+			t.Errorf("/v1/models id 不应带域前缀：%s", id)
+		}
+		if id == "glm-5.2" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("cn:glm-5.2 missing")
+		t.Error("glm-5.2 missing")
 	}
 	// 出图/出视频模型都单列且带各自的标记；两者都不进对话名单（由 nonChatModel 剔掉）。
 	imgOK, seedanceOK := false, false
 	for _, m := range data {
 		e := m.(map[string]any)
-		if e["id"] == "cn:hunyuan-image-alpha" {
+		if e["id"] == "hunyuan-image-alpha" {
 			imgOK = e["image_generation"] == true
 		}
 		if strings.Contains(fmt.Sprint(e["id"]), "seedance") {
@@ -1678,7 +1682,7 @@ func TestModelsEndpoint(t *testing.T) {
 		}
 	}
 	if !imgOK {
-		t.Errorf("/v1/models 应单列 cn:hunyuan-image-alpha 且带 image_generation=true：%v", data)
+		t.Errorf("/v1/models 应单列 hunyuan-image-alpha 且带 image_generation=true：%v", data)
 	}
 	if !seedanceOK {
 		t.Errorf("/v1/models 应单列视频模型且带 video_generation=true、modalities.output=[video]：%v", data)
@@ -1714,17 +1718,15 @@ func TestModelsDynamic(t *testing.T) {
 	for _, m := range data {
 		ids[m.(map[string]any)["id"].(string)] = true
 	}
-	if !ids["cn:dyn-model-a"] || !ids["cn:glm-9.9"] {
+	if !ids["dyn-model-a"] || !ids["glm-9.9"] {
 		t.Errorf("dynamic ids missing: %v", ids)
 	}
 
 	// 断言字段映射：maxInputTokens → context_length，maxOutputTokens → max_output_tokens
 	for _, m := range data {
 		mm := m.(map[string]any)
-		// 条目的 id 带 "cn:" 前缀（网关路由协议），比较前去掉，否则下面所有
-		// 分支都不会命中——曾经就是这样「测了但没断言」。
+		// 目录 id 为裸名（无域前缀）。
 		id, _ := mm["id"].(string)
-		id = strings.TrimPrefix(id, "cn:")
 		switch id {
 		case "dyn-model-a":
 			if mm["context_length"].(float64) != 65536 {
@@ -1782,7 +1784,7 @@ func TestModelsDynamic(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &resp)
 	for _, m := range resp["data"].([]any) {
 		mm := m.(map[string]any)
-		if mm["id"] != "cn:dyn-model-a" {
+		if mm["id"] != "dyn-model-a" {
 			continue
 		}
 		if got := mm["reasoning_default_effort"]; got != "high" {
@@ -3075,10 +3077,10 @@ func TestModelsHiddenFiltered(t *testing.T) {
 	for _, m := range resp.Data {
 		ids[m.ID] = true
 	}
-	if !ids["cn:glm-5.2"] {
+	if !ids["glm-5.2"] {
 		t.Errorf("visible model missing from list: ids=%v", ids)
 	}
-	if ids["cn:deepseek-v3"] {
+	if ids["deepseek-v3"] {
 		t.Errorf("hidden model leaked into /v1/models: ids=%v", ids)
 	}
 }

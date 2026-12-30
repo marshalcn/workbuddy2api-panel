@@ -33,7 +33,7 @@ var codexUniversalEfforts = map[string]bool{
 
 func (h *Handler) codexModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"models": codexCatalog(h.modelList(), r.URL.Query().Get("client_version")),
+		"models": codexCatalog(h.modelList(entryRealm(r)), r.URL.Query().Get("client_version")),
 	})
 }
 

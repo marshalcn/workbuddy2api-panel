@@ -91,20 +91,15 @@ func wantsAnthropicModelShape(r *http.Request) bool {
 	return r.URL.Query().Has("beta")
 }
 
-// anthropicModelList 把 modelList 的条目与 models.aliases 映射成 Anthropic
-// ListModelsResponse 形状。
-//
-// id 保留 cn: / global: 前缀：那是网关的路由信息（resolveModel），剥掉后 global:
-// 模型会被裸名送到 cn（11102）。这些 id 原样回传 /v1/messages 可用。
-//
-// 别名键已由 livecfg.NormalizeModelAliases 归一化成 `realm:小写名`：
-//   - cn:x 出裸名 x（裸名默认走 cn，能命中）；
-//   - 裸名配置会同时展开出 cn:x / global:x 两个同目标键，只出一条裸名；
-//   - 只在 global 域配置的别名出 global:x（裸名在 cn 解不到它）；
-//   - 通配键（claude-*）是模式不是模型 id，跳过。
+// anthropicModelList 把当前入口域的条目与 models.aliases 映射成 Anthropic
+// ListModelsResponse 形状。id 统一为裸名（不带域前缀），别名只列当前入口域
+// 配置的那些；通配键是模式不是模型 id，跳过。
 //
 // limit / after_id 不实现分页：上游同样忽略，has_more 恒 false，客户端一次拿全量。
-func anthropicModelList(entries []map[string]any, aliases map[string]string) map[string]any {
+func anthropicModelList(entries []map[string]any, aliases map[string]string, realm string) map[string]any {
+	if realm != "global" {
+		realm = "cn"
+	}
 	data := make([]map[string]any, 0, len(entries)+len(aliases))
 	seen := make(map[string]struct{}, len(entries)+len(aliases))
 	add := func(id, name string) {
@@ -126,7 +121,7 @@ func anthropicModelList(entries []map[string]any, aliases map[string]string) map
 		})
 	}
 
-	// 真实模型：沿用 modelList 的 id/name（已含域前缀与黑/白名单过滤）。
+	// 真实模型：沿用 modelList 的 id/name（当前入口域、裸名、已含黑/白名单过滤）。
 	for _, e := range entries {
 		id, _ := e["id"].(string)
 		name, _ := e["name"].(string)
@@ -138,24 +133,16 @@ func anthropicModelList(entries []map[string]any, aliases map[string]string) map
 		keys = append(keys, key)
 	}
 	sort.Strings(keys) // map 无序；固定顺序让客户端与测试拿到稳定列表
+	prefix := realm + ":"
 	for _, key := range keys {
 		if strings.ContainsAny(key, "*?") {
 			continue
 		}
-		if bare, ok := strings.CutPrefix(key, "cn:"); ok {
-			add(bare, bare)
-			continue
+		bare, ok := strings.CutPrefix(key, prefix)
+		if !ok || bare == "" {
+			continue // 另一域的别名不在此入口暴露
 		}
-		if bare, ok := strings.CutPrefix(key, "global:"); ok {
-			// 裸名配置自动展开成 cn:/global: 两个同目标键：裸名已在上一支出过。
-			// 显式配了两域不同目标（cn:opus=a、global:opus=b）时目标不同，照常各出一条。
-			if t, hasCN := aliases["cn:"+bare]; hasCN && t == aliases[key] {
-				continue
-			}
-			add(key, key)
-			continue
-		}
-		add(key, key) // 理论到不了：NormalizeModelAliases 会补域前缀
+		add(bare, bare)
 	}
 
 	body := map[string]any{

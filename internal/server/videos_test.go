@@ -496,7 +496,7 @@ func TestModelsListVideoEntries(t *testing.T) {
 	}
 	var videoEntry map[string]any
 	for _, m := range resp.Data {
-		if m["id"] == "cn:minimax-video-h3" {
+		if m["id"] == "minimax-video-h3" {
 			videoEntry = m
 		}
 	}

@@ -20,6 +20,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/session"
 )
@@ -50,9 +51,13 @@ func (h *Handler) chatBusy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]map[string]any, 0, len(req.Models))
-	known := h.servableModelSet()
+	entryR := entryRealm(r)
+	known := h.servableModelSet(entryR)
 	for _, m := range req.Models {
 		realm, bare := resolveModel(m)
+		if !strings.Contains(m, ":") {
+			realm = entryR
+		}
 		lvl := busyLevelUnknown
 		if _, ok := known[bare]; ok {
 			if h.cfg.Pool != nil && h.cfg.Pool.ModelBlockedForRealm(bare, realm).Blocked {
@@ -76,8 +81,8 @@ func (h *Handler) chatBusy(w http.ResponseWriter, r *http.Request) {
 // 取 /v1/models 同一份动态目录缓存（modelList 内部已按 hidden_models 过滤，
 // 这里不再重复过滤）；缓存为空（还没探测过/探测失败）时回空集，调用方据此把
 // 模型判为 unknown —— 不编造「这个模型我们有」。
-func (h *Handler) servableModelSet() map[string]struct{} {
-	infos := h.modelList()
+func (h *Handler) servableModelSet(realm string) map[string]struct{} {
+	infos := h.modelList(realm)
 	set := make(map[string]struct{}, len(infos))
 	for _, it := range infos {
 		id, _ := it["id"].(string)

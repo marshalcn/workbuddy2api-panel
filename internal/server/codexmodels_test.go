@@ -120,7 +120,7 @@ func codexEfforts(t *testing.T, m map[string]any) []string {
 	return out
 }
 
-// TestCodexModelsEndpoint 走真实路由：Bearer 鉴权、返回 {"models":[...]} 且 slug 保留 cn: 前缀。
+// TestCodexModelsEndpoint 走真实路由：Bearer 鉴权、返回 {"models":[...]} 且 slug 为入口域裸名。
 func TestCodexModelsEndpoint(t *testing.T) {
 	dynamicModelsCache.Lock()
 	dynamicModelsCache.ids = nil
@@ -161,14 +161,14 @@ func TestCodexModelsEndpoint(t *testing.T) {
 		t.Fatalf("want 2 models got %d: %v", len(resp.Models), resp.Models)
 	}
 	first := resp.Models[0]
-	if first["slug"] != "cn:glm-5.2" {
-		t.Errorf("slug 应保留 cn: 前缀: %v", first["slug"])
+	if first["slug"] != "glm-5.2" {
+		t.Errorf("slug 应为裸名: %v", first["slug"])
 	}
 	if first["context_window"] != float64(200000) {
 		t.Errorf("context_window=%v", first["context_window"])
 	}
 	last := resp.Models[1]
-	if last["slug"] != "cn:hy3" {
+	if last["slug"] != "hy3" {
 		t.Errorf("第二个模型 slug=%v", last["slug"])
 	}
 }

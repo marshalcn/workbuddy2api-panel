@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,9 @@ func TestCapacityHonorsRealmAliasesAndHiddenModels(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/capacity?model="+tc.model, nil)
 		req.Header.Set("Authorization", "Bearer secret")
+		if strings.HasPrefix(tc.model, "global:") {
+			req.Header.Set("X-Realm", "global")
+		}
 		h.ServeHTTP(rec, req)
 		var got map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {

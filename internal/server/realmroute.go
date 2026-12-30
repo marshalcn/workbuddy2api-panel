@@ -115,10 +115,14 @@ func (h *Handler) routeCandidate(bare string) bool {
 	return true
 }
 
-// routedModelEntries 把「精确 match（不含通配）+ 规则确实命中 + 目标条目在本次可见
-// 列表里」的路由名追加到 /v1/models：克隆目标条目、id 换成 match、附 routed_to。
-// 不改既有条目；match 重复只列一次（首条规则优先级由 routeModelTarget 保证）。
-func (h *Handler) routedModelEntries(listed []map[string]any) []map[string]any {
+// routedModelEntries 把「精确 match（不含通配）+ 规则确实命中 + 目标条目在本次
+// 当前入口域可见列表里」的路由名追加到 /v1/models：克隆目标条目、id 换成 match
+// 并附裸名 routed_to。目标在另一域的规则属于跨域改道（由规则域作用域另管），
+// 不在本入口目录暴露；通配规则不列（`glm-*` 这种字符串点不了名）。
+func (h *Handler) routedModelEntries(listed []map[string]any, realm string) []map[string]any {
+	if realm != "global" {
+		realm = "cn"
+	}
 	routes := h.loadLive().ModelRoutes
 	if len(listed) == 0 || len(routes) == 0 {
 		return listed
@@ -144,12 +148,15 @@ func (h *Handler) routedModelEntries(listed []map[string]any) []map[string]any {
 		if !ok {
 			continue
 		}
-		realm, bare := resolveModel(target)
+		targetRealm, bare := resolveModel(target)
+		if targetRealm != realm {
+			continue
+		}
 		// 客户端名字本身被 hidden 时不再透出（目标可见 ≠ 允许用这个别名点名）。
 		if h.hiddenModel(realm, match) {
 			continue
 		}
-		src := byID[realm+":"+bare]
+		src := byID[bare]
 		if src == nil {
 			continue
 		}
@@ -158,7 +165,7 @@ func (h *Handler) routedModelEntries(listed []map[string]any) []map[string]any {
 			entry[k] = v
 		}
 		entry["id"] = match
-		entry["routed_to"] = target
+		entry["routed_to"] = bare
 		listed = append(listed, entry)
 	}
 	return listed

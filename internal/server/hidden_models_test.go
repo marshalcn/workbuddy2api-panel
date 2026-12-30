@@ -59,12 +59,12 @@ func TestModelsHiddenFiltersList(t *testing.T) {
 	for _, m := range resp.Data {
 		seen[m["id"].(string)] = true
 	}
-	for _, id := range []string{"cn:glm-5.2", "cn:hunyuan-image-alpha"} {
+	for _, id := range []string{"glm-5.2", "hunyuan-image-alpha"} {
 		if seen[id] {
 			t.Errorf("隐藏的模型不该出现在 /v1/models：%s（全部：%v）", id, seen)
 		}
 	}
-	if !seen["cn:kimi-k3-1"] {
+	if !seen["kimi-k3-1"] {
 		t.Errorf("未隐藏的模型必须仍在列表里：%v", seen)
 	}
 }
@@ -196,7 +196,7 @@ func TestModelsHiddenFiltersGenerationEntries(t *testing.T) {
 	// 触发一次目录探测，让出图模型进入旁路留存。
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
-	for _, e := range h.generationModelEntries() {
+	for _, e := range h.generationModelEntries("cn") {
 		if strings.Contains(e["id"].(string), "hunyuan-image-alpha") {
 			t.Fatalf("隐藏的出图模型不该出现在列表：%v", e)
 		}

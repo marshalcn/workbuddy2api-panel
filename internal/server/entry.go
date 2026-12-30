@@ -279,3 +279,12 @@ func (h *Handler) checkModelInEntryRealm(realm, bare string) (string, bool) {
 		map[string]string{entry.RealmCN: "cn", entry.RealmGlobal: "intl"}[otherRealm] + "/v1/... path instead"
 	return msg, false
 }
+
+// defaultEntryRealm 返回无请求上下文（后台 watchdog 等）使用的目录域：配置的
+// 默认域归一化结果，缺省/非法时回落 cn。
+func (h *Handler) defaultEntryRealm() string {
+	if r, ok := entry.NormalizeRealm(h.loadLive().DefaultRealm); ok {
+		return r
+	}
+	return entry.RealmCN
+}

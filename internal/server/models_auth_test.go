@@ -347,10 +347,10 @@ func TestModelsAnthropicShape(t *testing.T) {
 				t.Fatalf("目录非空时 data 不该为空：%s", rec.Body)
 			}
 			m := body.Data[0]
-			if m.Type != "model" || m.ID != "cn:glm-5.2" || m.DisplayName == "" || m.CreatedAt != anthropicModelCreatedAt {
+			if m.Type != "model" || m.ID != "glm-5.2" || m.DisplayName == "" || m.CreatedAt != anthropicModelCreatedAt {
 				t.Fatalf("条目形状不对：%+v", m)
 			}
-			if body.FirstID == nil || *body.FirstID != "cn:glm-5.2" || body.LastID == nil || *body.LastID != "cn:glm-5.2" {
+			if body.FirstID == nil || *body.FirstID != "glm-5.2" || body.LastID == nil || *body.LastID != "glm-5.2" {
 				t.Fatalf("first_id/last_id 不对：%s", rec.Body)
 			}
 		})
@@ -376,25 +376,25 @@ func TestModelsAnthropicShape(t *testing.T) {
 // TestAnthropicModelListShape 纯函数：条目字段与首尾 id；空目录时 first/last 为 null。
 func TestAnthropicModelListShape(t *testing.T) {
 	got := anthropicModelList([]map[string]any{
-		{"id": "cn:glm-5.2", "name": "GLM 5.2"},
-		{"id": "global:kimi-k3-1"}, // 没有 name → display_name 回落 id
-	}, nil)
+		{"id": "glm-5.2", "name": "GLM 5.2"},
+		{"id": "kimi-k3-1"}, // 没有 name → display_name 回落 id
+	}, nil, "cn")
 	data, ok := got["data"].([]map[string]any)
 	if !ok || len(data) != 2 {
 		t.Fatalf("data=%v", got["data"])
 	}
-	if data[0]["type"] != "model" || data[0]["id"] != "cn:glm-5.2" ||
+	if data[0]["type"] != "model" || data[0]["id"] != "glm-5.2" ||
 		data[0]["display_name"] != "GLM 5.2" || data[0]["created_at"] != anthropicModelCreatedAt {
 		t.Fatalf("第一条不对：%v", data[0])
 	}
-	if data[1]["display_name"] != "global:kimi-k3-1" {
+	if data[1]["display_name"] != "kimi-k3-1" {
 		t.Fatalf("display_name 应回落 id：%v", data[1])
 	}
-	if got["has_more"] != false || got["first_id"] != "cn:glm-5.2" || got["last_id"] != "global:kimi-k3-1" {
+	if got["has_more"] != false || got["first_id"] != "glm-5.2" || got["last_id"] != "kimi-k3-1" {
 		t.Fatalf("has_more/first_id/last_id 不对：%v", got)
 	}
 
-	empty := anthropicModelList(nil, nil)
+	empty := anthropicModelList(nil, nil, "cn")
 	if d, ok := empty["data"].([]map[string]any); !ok || len(d) != 0 {
 		t.Fatalf("空目录 data 应是空数组：%v", empty["data"])
 	}
@@ -411,22 +411,26 @@ func TestAnthropicModelListAliases(t *testing.T) {
 		"global:gpt-x=global:glm-5.2", // 只在 global 域配
 		"claude-*=glm-5.3",            // 通配键是模式，不是模型 id
 	})
-	got := anthropicModelList(nil, aliases)
-	data, ok := got["data"].([]map[string]any)
+	gotCN := anthropicModelList(nil, aliases, "cn")
+	dataCN, ok := gotCN["data"].([]map[string]any)
 	if !ok {
-		t.Fatalf("data=%v", got["data"])
+		t.Fatalf("data=%v", gotCN["data"])
 	}
-	var ids []string
-	for _, m := range data {
-		ids = append(ids, m["id"].(string))
+	var idsCN []string
+	for _, m := range dataCN {
+		idsCN = append(idsCN, m["id"].(string))
 	}
-	want := []string{"my-fable", "global:gpt-x"}
-	if len(ids) != len(want) {
-		t.Fatalf("别名列表=%v want %v", ids, want)
+	wantCN := []string{"my-fable"}
+	if len(idsCN) != len(wantCN) || idsCN[0] != wantCN[0] {
+		t.Fatalf("cn 别名列表=%v want %v (global-only alias must not leak)", idsCN, wantCN)
 	}
-	for i := range want {
-		if ids[i] != want[i] {
-			t.Fatalf("别名列表=%v want %v", ids, want)
-		}
+	gotGL := anthropicModelList(nil, aliases, "global")
+	dataGL, _ := gotGL["data"].([]map[string]any)
+	seen := map[string]bool{}
+	for _, m := range dataGL {
+		seen[m["id"].(string)] = true
+	}
+	if !seen["gpt-x"] || !seen["my-fable"] || seen["global:gpt-x"] {
+		t.Fatalf("global 别名列表应含裸名 gpt-x/my-fable 且不带前缀: %v", seen)
 	}
 }

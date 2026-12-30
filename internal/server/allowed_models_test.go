@@ -124,7 +124,7 @@ func TestModelsAllowedEmptyPassesAll(t *testing.T) {
 		ModelsAllowed: nil, // 不配置 = 白名单不启用
 	})
 	seen := modelListIDs(t, h)
-	for _, id := range []string{"cn:glm-5.2", "cn:kimi-k3-1", "cn:hunyuan-image-alpha"} {
+	for _, id := range []string{"glm-5.2", "kimi-k3-1", "hunyuan-image-alpha"} {
 		if !seen[id] {
 			t.Errorf("未启用白名单时 %s 必须照常可见（全部：%v）", id, seen)
 		}
@@ -151,10 +151,15 @@ func TestModelsAllowedFiltersList(t *testing.T) {
 		ModelsAllowed: []string{"glm-5.2"},
 	})
 	seen := modelListIDs(t, h)
-	if !seen["cn:glm-5.2"] {
+	if !seen["glm-5.2"] {
 		t.Errorf("白名单内模型必须出现在 /v1/models：%v", seen)
 	}
-	for _, id := range []string{"cn:kimi-k3-1", "cn:hunyuan-image-alpha"} {
+	for id := range seen {
+		if strings.Contains(id, ":") {
+			t.Errorf("/v1/models 输出不应带域前缀：%s", id)
+		}
+	}
+	for _, id := range []string{"kimi-k3-1", "hunyuan-image-alpha"} {
 		if seen[id] {
 			t.Errorf("白名单外模型不该出现在 /v1/models：%s（全部：%v）", id, seen)
 		}
@@ -280,7 +285,7 @@ func TestModelsAllowedImagesFallbackToFirstAllowed(t *testing.T) {
 		ModelsAllowed: []string{"glm-5.2", "hunyuan-image-alpha"},
 	})
 	// 先触发一次目录解析：出图兜底候选来自旁路留存。
-	if seen := modelListIDs(t, h); !seen["cn:hunyuan-image-alpha"] {
+	if seen := modelListIDs(t, h); !seen["hunyuan-image-alpha"] {
 		t.Fatalf("白名单内出图模型应先出现在列表：%v", seen)
 	}
 	rec := postImages(h, `{"prompt":"一只猫"}`)
@@ -389,7 +394,7 @@ func TestModelsAllowedIntersectHiddenList(t *testing.T) {
 		ModelsHidden:  []string{"kimi-k3-1"},
 	})
 	seen := modelListIDs(t, h)
-	if !seen["cn:glm-5.2"] {
+	if !seen["glm-5.2"] {
 		t.Errorf("白名单内且未隐藏的模型必须在列表：%v", seen)
 	}
 	for id := range seen {
@@ -451,7 +456,7 @@ func TestModelsAllowedHotReloadViaLive(t *testing.T) {
 	if rec := postChat(h, "kimi-k3-1"); rec.Code != 200 {
 		t.Fatalf("未收紧时点名应放行：code=%d body=%s", rec.Code, rec.Body)
 	}
-	if seen := modelListIDs(t, h); !seen["cn:kimi-k3-1"] {
+	if seen := modelListIDs(t, h); !seen["kimi-k3-1"] {
 		t.Fatalf("未收紧时列表应全量：%v", seen)
 	}
 	// 收紧：面板把白名单从空保存为 ["glm-5.2"]。
@@ -461,7 +466,7 @@ func TestModelsAllowedHotReloadViaLive(t *testing.T) {
 		t.Fatal("替换快照后白名单应立刻生效（面板保存即热生效）")
 	}
 	seen := modelListIDs(t, h) // 目录已缓存，过滤纯本地
-	if !seen["cn:glm-5.2"] || seen["cn:kimi-k3-1"] {
+	if !seen["glm-5.2"] || seen["kimi-k3-1"] {
 		t.Fatalf("收紧后列表只应含白名单项：%v", seen)
 	}
 	if rec := postChat(h, "kimi-k3-1"); rec.Code != 400 {
@@ -472,7 +477,7 @@ func TestModelsAllowedHotReloadViaLive(t *testing.T) {
 	if rec := postChat(h, "kimi-k3-1"); rec.Code != 200 {
 		t.Fatalf("清空白名单后应立刻恢复放行：code=%d body=%s", rec.Code, rec.Body)
 	}
-	if seen := modelListIDs(t, h); !seen["cn:kimi-k3-1"] {
+	if seen := modelListIDs(t, h); !seen["kimi-k3-1"] {
 		t.Fatalf("清空后列表应恢复全量：%v", seen)
 	}
 }
@@ -498,6 +503,9 @@ func TestCapacityHonorsAllowlist(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/capacity?model="+tc.model, nil)
 		req.Header.Set("Authorization", "Bearer secret")
+		if strings.HasPrefix(tc.model, "global:") {
+			req.Header.Set("X-Realm", "global")
+		}
 		h.ServeHTTP(rec, req)
 		var got map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {

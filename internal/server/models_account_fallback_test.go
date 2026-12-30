@@ -54,7 +54,7 @@ func TestV1ModelsFallsOverToNextAccount(t *testing.T) {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"cn:deepseek-v4.1-flash"`, `"cn:glm-5.2"`} {
+	for _, want := range []string{`"deepseek-v4.1-flash"`, `"glm-5.2"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("目录缺 %s（应来自第二个账号）：%s", want, body)
 		}

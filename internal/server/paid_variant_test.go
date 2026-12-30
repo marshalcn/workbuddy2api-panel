@@ -73,17 +73,17 @@ func TestV1ModelsListsPaidVariant(t *testing.T) {
 	}
 	got := paidVariantModels(t, Config{Pool: p, Upstream: up})
 
-	paid, ok := got["cn:deepseek-v4.1-flash-sg"]
+	paid, ok := got["deepseek-v4.1-flash-sg"]
 	if !ok {
 		t.Fatalf("/v1/models 少了付费变体：%v", got)
 	}
-	if v, _ := paid["paid_variant_of"].(string); v != "cn:deepseek-v4.1-flash" {
-		t.Errorf("paid_variant_of = %q，want 指回免费档 cn:deepseek-v4.1-flash", v)
+	if v, _ := paid["paid_variant_of"].(string); v != "deepseek-v4.1-flash" {
+		t.Errorf("paid_variant_of = %q，want 指回免费档裸名 deepseek-v4.1-flash", v)
 	}
 	if n, _ := paid["name"].(string); !strings.HasSuffix(n, "（付费）") {
 		t.Errorf("name = %q，want 带（付费）后缀——它与免费档同名，客户端下拉里分不出", n)
 	}
-	if free, ok := got["cn:deepseek-v4.1-flash"]; ok {
+	if free, ok := got["deepseek-v4.1-flash"]; ok {
 		if _, has := free["paid_variant_of"]; has {
 			t.Errorf("免费档不该带 paid_variant_of：%v", free)
 		}
@@ -93,7 +93,7 @@ func TestV1ModelsListsPaidVariant(t *testing.T) {
 	hidden := paidVariantModels(t, Config{
 		Pool: p, Upstream: up, ModelsHidden: []string{"deepseek-v4.1-flash-sg"},
 	})
-	if _, ok := hidden["cn:deepseek-v4.1-flash-sg"]; ok {
+	if _, ok := hidden["deepseek-v4.1-flash-sg"]; ok {
 		t.Errorf("黑名单里的付费变体不该列出：%v", hidden)
 	}
 }
@@ -137,11 +137,11 @@ func TestV1ModelsDoesNotDuplicatePaidVariantInMainCatalog(t *testing.T) {
 	}
 	count := 0
 	for _, e := range resp.Data {
-		if e["id"] == "cn:hy4flash" {
+		if e["id"] == "hy4flash" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("cn:hy4flash 出现 %d 次，want 1: %#v", count, resp.Data)
+		t.Fatalf("hy4flash 出现 %d 次，want 1: %#v", count, resp.Data)
 	}
 }
