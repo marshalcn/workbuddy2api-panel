@@ -605,7 +605,7 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			defer release()
 		}
-		next(w, r2)
+		h.serveEntryRequest(w, r2, next)
 	}
 }
 
@@ -2089,38 +2089,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 用量时序记录。ok 以「上游是否给了 usage」判定：空 delta 意味着这次尝试
 		// 没拿到任何 token 统计（传输错误 / >=400 / 解析失败），计为失败尝试。
 		// 失败也计入请求数——否则重试放大在「用量」视图里看不见。
-		if h.cfg.Usage != nil {
-			realm := "cn"
-			if a, ok := h.cfg.Pool.Status(uid); ok && a.Realm != "" {
-				realm = a.Realm
-			}
-			// 倍率维度同样跟着本轮模型走：降级后实际模型倍率不同，沿用请求原模型的倍率
-			// 会让 /panel/api/usage 的按倍率聚合与成本视图对不上真实出站模型。
-			rate := modelRate
-			if h.cfg.Upstream != nil && delta.Model != bareModel {
-				rate = h.cfg.Upstream.ModelRate(realm, delta.Model)
-			}
-			h.cfg.Usage.Add(time.Now(), realm, uid, delta.Model, usage.Delta{
-				KeyID:            st.entryKeyID,
-				KeyName:          st.entryKeyName,
-				PromptTokens:     delta.PromptTokens,
-				HasPromptTokens:  delta.HasPromptTokens,
-				CompletionTokens: delta.CompletionTokens,
-				HasCompletion:    delta.HasCompletionTokens,
-				TotalTokens:      delta.TotalTokens,
-				HasTotal:         delta.HasTotalTokens,
-				Credit:           credit,
-				HasCredit:        hasCredit,
-				ModelRate:        rate,
-				LatencyMs:        delta.LatencyMs,
-				HasLatency:       delta.HasLatencyMs,
-				TokensPerSecond:  delta.TokensPerSecond,
-				HasTPS:           delta.HasTokensPerSecond,
-				CacheHitTokens:   delta.CacheHitTokens,
-				CacheMissTokens:  delta.CacheMissTokens,
-				HasCache:         delta.HasCacheTokens,
-			}, delta.HasTotalTokens || delta.HasCompletionTokens || delta.HasPromptTokens)
-		}
+		// 跨入口回退候选的首次尝试由 recordUsageAttempt 暂存，确认回退时丢弃，
+		// 保证用量按实际服务域归属；非回退请求行为不变。
+		h.recordUsageAttempt(r, uid, delta, credit, hasCredit, modelRate, bareModel, st.entryKeyID, st.entryKeyName)
 	}
 
 	// 记忆 key 要整段解码 body，只在真用得上时才算：表空（绝大多数请求从没撞过墙）

@@ -87,6 +87,11 @@ type Event struct {
 	KeyName string `json:"key_name,omitempty"`
 	// EntrySource 入口域来源（path/key/explicit/default/fallback），供日志与回退排查。
 	EntrySource string `json:"entry_source,omitempty"`
+	// 跨入口回退事件（仅发生 global → cn 回退时非空）：原域、目标域与触发原因。
+	// Realm 字段记录实际服务域（回退后为 cn），这三项保留原始事件供日志/归档排查。
+	FallbackFrom   string `json:"fallback_from,omitempty"`
+	FallbackTo     string `json:"fallback_to,omitempty"`
+	FallbackReason string `json:"fallback_reason,omitempty"`
 	// ConversationKey 对话级积分归集的键。取值顺序在 chatCompletions 里算一次：
 	// 客户端 conversation_id → 客户端会话键（metadata.conversation_id /
 	// prompt_cache_key）→ 网关派生键（system + 首条 user 的 SHA-256，d- 前缀）。

@@ -44,7 +44,7 @@ func (h *Handler) withAnthropicAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			defer release()
 		}
-		next(w, r2)
+		h.serveEntryRequest(w, r2, next)
 	}
 }
 
@@ -87,7 +87,7 @@ func (h *Handler) withDualAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			defer release()
 		}
-		next(w, r2)
+		h.serveEntryRequest(w, r2, next)
 	}
 }
 

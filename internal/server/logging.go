@@ -621,6 +621,10 @@ type requestTrace struct {
 	entrySource string
 	keyID       string
 	keyName     string
+	// 跨入口回退事件（global → cn）；非回退请求为空。
+	fallbackFrom   string
+	fallbackTo     string
+	fallbackReason string
 	// path 本次请求的真实入站路径（isChatEntry 四条之一），归档事件按它记录——
 	// 来源采集与归档已覆盖 /v1/responses、/v1/messages，不能再写死 chat 路径。
 	path string
@@ -785,14 +789,17 @@ func requestTraceFrom(r *http.Request) *requestTrace {
 
 func (t *requestTrace) event(status int) reqlog.Event {
 	e := reqlog.Event{
-		Time:        t.start,
-		RequestID:   t.id,
-		Path:        t.path,
-		Status:      status,
-		Realm:       t.realm,
-		KeyID:       t.keyID,
-		KeyName:     t.keyName,
-		EntrySource: t.entrySource,
+		Time:           t.start,
+		RequestID:      t.id,
+		Path:           t.path,
+		Status:         status,
+		Realm:          t.realm,
+		KeyID:          t.keyID,
+		KeyName:        t.keyName,
+		EntrySource:    t.entrySource,
+		FallbackFrom:   t.fallbackFrom,
+		FallbackTo:     t.fallbackTo,
+		FallbackReason: t.fallbackReason,
 	}
 	duration := time.Since(t.start)
 	e.DurationMs = duration.Milliseconds()
