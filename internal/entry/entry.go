@@ -66,7 +66,14 @@ type APIKey struct {
 	Accounts         []string `json:"accounts,omitempty"`
 	MaxConcurrent    int      `json:"max_concurrent,omitempty"`
 	DailyCreditLimit float64  `json:"daily_credit_limit,omitempty"`
+	// CreatedAt/DeletedAt 生命周期时间（RFC3339 文本；旧配置可为空）。软删除后
+	// Key 会被抹成空串、Enabled=false，但 id/name/realm/时间保留用于历史归属。
+	CreatedAt string `json:"created_at,omitempty"`
+	DeletedAt string `json:"deleted_at,omitempty"`
 }
+
+// Deleted 报告该条目是否为软删除的历史记录（永不再参与鉴权）。
+func (k APIKey) Deleted() bool { return strings.TrimSpace(k.DeletedAt) != "" }
 
 // UnmarshalJSON 让省略 enabled 时保持默认启用；显式 false 才是停用。
 func (k *APIKey) UnmarshalJSON(data []byte) error {
@@ -80,6 +87,8 @@ func (k *APIKey) UnmarshalJSON(data []byte) error {
 		Accounts         []string `json:"accounts"`
 		MaxConcurrent    int      `json:"max_concurrent"`
 		DailyCreditLimit float64  `json:"daily_credit_limit"`
+		CreatedAt        string   `json:"created_at"`
+		DeletedAt        string   `json:"deleted_at"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -94,6 +103,8 @@ func (k *APIKey) UnmarshalJSON(data []byte) error {
 		Accounts:         raw.Accounts,
 		MaxConcurrent:    raw.MaxConcurrent,
 		DailyCreditLimit: raw.DailyCreditLimit,
+		CreatedAt:        raw.CreatedAt,
+		DeletedAt:        raw.DeletedAt,
 	}
 	if raw.Enabled != nil {
 		k.Enabled = *raw.Enabled
@@ -116,26 +127,37 @@ func NormalizeKeys(in []APIKey) ([]APIKey, error) {
 		k.Name = strings.TrimSpace(k.Name)
 		k.Key = strings.TrimSpace(k.Key)
 		k.Realm = strings.TrimSpace(k.Realm)
+		k.CreatedAt = strings.TrimSpace(k.CreatedAt)
+		k.DeletedAt = strings.TrimSpace(k.DeletedAt)
 		if k.ID == "" {
 			return nil, fmt.Errorf("第 %d 项: id 不能为空", pos)
 		}
-		if k.Key == "" {
-			return nil, fmt.Errorf("第 %d 项（%s）: key 不能为空", pos, k.ID)
-		}
-		if strings.ContainsAny(k.Key, " \t\r\n") {
-			return nil, fmt.Errorf("第 %d 项（%s）: key 不能包含空白字符", pos, k.ID)
-		}
-		if len(k.Key) < MinKeyLen {
-			return nil, fmt.Errorf("第 %d 项（%s）: key 长度不足 %d", pos, k.ID, MinKeyLen)
-		}
-		if len(k.Key) > maxKeyLen {
-			return nil, fmt.Errorf("第 %d 项（%s）: key 长度超过 %d", pos, k.ID, maxKeyLen)
+		if k.Deleted() {
+			// 软删除记录：secret 立即抹除且永不可认证；允许空 key 进入配置。
+			k.Key = ""
+			k.Enabled = false
+		} else {
+			if k.Key == "" {
+				return nil, fmt.Errorf("第 %d 项（%s）: key 不能为空", pos, k.ID)
+			}
+			if strings.ContainsAny(k.Key, " \t\r\n") {
+				return nil, fmt.Errorf("第 %d 项（%s）: key 不能包含空白字符", pos, k.ID)
+			}
+			if len(k.Key) < MinKeyLen {
+				return nil, fmt.Errorf("第 %d 项（%s）: key 长度不足 %d", pos, k.ID, MinKeyLen)
+			}
+			if len(k.Key) > maxKeyLen {
+				return nil, fmt.Errorf("第 %d 项（%s）: key 长度超过 %d", pos, k.ID, maxKeyLen)
+			}
 		}
 		if j, dup := seenID[k.ID]; dup {
 			return nil, fmt.Errorf("第 %d 项: id %q 与第 %d 项重复", pos, k.ID, j+1)
 		}
-		if j, dup := seenKey[k.Key]; dup {
-			return nil, fmt.Errorf("第 %d 项（%s）: key 与第 %d 项重复", pos, k.ID, j+1)
+		if k.Key != "" {
+			if j, dup := seenKey[k.Key]; dup {
+				return nil, fmt.Errorf("第 %d 项（%s）: key 与第 %d 项重复", pos, k.ID, j+1)
+			}
+			seenKey[k.Key] = i
 		}
 		if k.Realm != "" {
 			r, err := CanonicalRealm(k.Realm)
@@ -153,7 +175,6 @@ func NormalizeKeys(in []APIKey) ([]APIKey, error) {
 		k.Models = cleanList(k.Models)
 		k.Accounts = cleanList(k.Accounts)
 		seenID[k.ID] = i
-		seenKey[k.Key] = i
 		out = append(out, k)
 	}
 	return out, nil

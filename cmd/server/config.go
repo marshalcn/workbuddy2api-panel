@@ -1825,7 +1825,14 @@ func validAdminKey(apiKey string) bool {
 //     入口密钥不能管理面板，不能让面板处于无管理密钥的裸奔状态；
 //   - 其余情况沿用 issue #458 守卫：非回环监听 + 空/样例占位 api_key 拒绝启动/保存。
 func validateGatewayAuth(c *Config) error {
-	if len(c.Gateway.APIKeys) > 0 && !validAdminKey(c.APIKey) {
+	hasLiveEntryKey := false
+	for _, k := range c.Gateway.APIKeys {
+		if !k.Deleted() {
+			hasLiveEntryKey = true
+			break
+		}
+	}
+	if hasLiveEntryKey && !validAdminKey(c.APIKey) {
 		return fmt.Errorf("配置了 gateway.api_keys 但管理密钥 api_key 为空或为样例占位符 test_key——" +
 			"入口密钥只能调用推理端点，不能管理面板；请设置 api_key 或环境变量 WB2A_API_KEY")
 	}

@@ -30,6 +30,7 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/balance"
 	"github.com/misakano7545/workbuddy2api-panel/internal/cachestat"
 	"github.com/misakano7545/workbuddy2api-panel/internal/credithist"
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/panel"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
@@ -645,6 +646,22 @@ func main() {
 			defer configSaveMu.Unlock()
 			patch, _ := json.Marshal(map[string]any{
 				"gateway": map[string]any{"default_realm": realm},
+			})
+			if _, err := saveConfig(patch, *cfgPath, live, p, up, sch, gw, pn, cfg); err != nil {
+				return err
+			}
+			if saved, loadErr := Load(*cfgPath); loadErr == nil {
+				updateManager.Configure(updateSettingsFrom(saved))
+			}
+			return nil
+		},
+		// 入口密钥列表保存（含软删除元数据）：同样经 configSaveMu + saveConfig，
+		// 提交整个 gateway.api_keys 数组（mergeConfigMaps 对数组整体替换），其它键保留。
+		SaveGatewayKeys: func(keys []entry.APIKey) error {
+			configSaveMu.Lock()
+			defer configSaveMu.Unlock()
+			patch, _ := json.Marshal(map[string]any{
+				"gateway": map[string]any{"api_keys": keys},
 			})
 			if _, err := saveConfig(patch, *cfgPath, live, p, up, sch, gw, pn, cfg); err != nil {
 				return err

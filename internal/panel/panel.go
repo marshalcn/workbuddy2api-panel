@@ -30,6 +30,7 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/balance"
 	"github.com/misakano7545/workbuddy2api-panel/internal/credithist"
 	"github.com/misakano7545/workbuddy2api-panel/internal/cst"
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/httpauth"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
@@ -69,6 +70,9 @@ type Config struct {
 	// SetGatewayDefaultRealm 校验、原子持久化并热更新网关默认域（由 main 注入；
 	// nil 时尝试用 LoadConfig+SaveConfig 完成同样路径，均不可用则返回 501）。
 	SetGatewayDefaultRealm func(realm string) error
+	// SaveGatewayKeys 校验、原子持久化入口密钥列表（含软删除元数据）并热更新
+	// live 快照（由 main 注入；nil 时尝试用 LoadConfig+SaveConfig）。
+	SaveGatewayKeys func(keys []entry.APIKey) error
 
 	// ConfigPath config.json 路径与加载器（配置页读写用）。
 	// LoadConfig 返回解析后的配置对象（前端展示/校验用，具体类型由 main 注入的闭包决定）；
@@ -443,6 +447,12 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("POST /panel/api/model_rules_config", p.saveModelRulesConfig)
 	p.mux.HandleFunc("GET /panel/api/gateway/overview", p.gatewayOverview)
 	p.mux.HandleFunc("POST /panel/api/gateway/default_realm", p.setGatewayDefaultRealm)
+	p.mux.HandleFunc("GET /panel/api/gateway/keys", p.listGatewayKeys)
+	p.mux.HandleFunc("POST /panel/api/gateway/keys", p.createOrSaveGatewayKeys)
+	p.mux.HandleFunc("PUT /panel/api/gateway/keys/{id}", p.updateGatewayKey)
+	p.mux.HandleFunc("PATCH /panel/api/gateway/keys/{id}", p.updateGatewayKey)
+	p.mux.HandleFunc("DELETE /panel/api/gateway/keys/{id}", p.deleteGatewayKey)
+	p.mux.HandleFunc("POST /panel/api/gateway/keys/{id}/reveal", p.revealGatewayKey)
 	p.mux.HandleFunc("GET /panel/api/update", p.updateStatus)
 	p.mux.HandleFunc("POST /panel/api/update/check", p.checkUpdate)
 	p.mux.HandleFunc("POST /panel/api/update/install", p.installUpdate)
