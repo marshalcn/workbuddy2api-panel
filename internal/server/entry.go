@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -349,6 +350,50 @@ func (h *Handler) checkModelInEntryRealm(realm, bare string) (string, bool) {
 	msg := "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or /" +
 		map[string]string{entry.RealmCN: "cn", entry.RealmGlobal: "intl"}[otherRealm] + "/v1/... path instead"
 	return msg, false
+}
+
+// entryRealmFromContext 从 context 取入口解析后的域；未解析时兜底 cn。
+func entryRealmFromContext(ctx context.Context) string {
+	if info := entryAuthFromContext(ctx); info.Realm != "" {
+		return info.Realm
+	}
+	return entry.RealmCN
+}
+
+// resolveEntryBodyRealm 处理非对话端点请求体里的兼容 realm 字段。
+// 它等价于显式声明：路径/密钥绑定/X-Realm 等已显式指定时不得矛盾；
+// 仅默认域/兜底产生的结果可被请求体 realm 覆盖（老客户端兼容）。
+// 返回可能带有更新后入口上下文的请求。
+func (h *Handler) resolveEntryBodyRealm(r *http.Request, raw string) (*http.Request, string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return r, entryRealm(r), nil
+	}
+	br, err := entry.CanonicalRealm(raw)
+	if err != nil {
+		return r, "", err
+	}
+	info := entryAuthFrom(r)
+	if entryExplicitSource(info.Source) || info.KeyBound || info.PathExplicit {
+		current := info.Realm
+		if current == "" {
+			current = entryRealm(r)
+		}
+		if current != br {
+			return r, "", fmt.Errorf("%w: 请求体 realm=%s 与入口域=%s 冲突", entry.ErrEntryConflict, br, current)
+		}
+		return r, current, nil
+	}
+	info.Realm = br
+	info.Source = entry.SourceExplicit
+	return withEntryAuth(r, info), br, nil
+}
+
+// entryFallbackAllowed 判断请求是否允许走既有跨域兜底：仅当域来自配置默认或兜底，
+// 路径入口、密钥绑定、显式声明都不得跨域。
+func entryFallbackAllowed(r *http.Request) bool {
+	info := entryAuthFrom(r)
+	return !entryExplicitSource(info.Source) && !info.KeyBound && !info.PathExplicit
 }
 
 // defaultEntryRealm 返回无请求上下文（后台 watchdog 等）使用的目录域：配置的

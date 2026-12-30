@@ -39,7 +39,7 @@ import (
 type fetchRequest struct {
 	URL   string `json:"url"`
 	Model string `json:"model"` // 可选，只取 realm 前缀（与 search 同口径）
-	Realm string `json:"realm"` // 可选，优先于 model 前缀
+	Realm string `json:"realm"` // 可选：等价显式声明，仅可覆盖默认域
 }
 
 func (h *Handler) fetch(w http.ResponseWriter, r *http.Request) {
@@ -70,13 +70,20 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request) {
 			"url must be an absolute http(s) URL")
 		return
 	}
-	realm, _ := resolveModel(req.Model)
-	if req.Realm != "" {
-		realm = req.Realm
+	r2, realm, realmErr := h.resolveEntryBodyRealm(r, req.Realm)
+	if realmErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
+		return
 	}
-	if realm != "global" {
-		realm = "cn"
+	if strings.TrimSpace(req.Model) != "" {
+		modelRes, modelErr := h.resolveEntryModel(r2, req.Model)
+		if modelErr != nil {
+			writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(modelErr, "invalid_request"), modelErr.Error())
+			return
+		}
+		realm = modelRes.Realm
 	}
+	allowCrossFallback := entryFallbackAllowed(r2)
 
 	tried := map[string]bool{}
 	lastErr, handled := h.fetchInRealm(w, r, target, realm, tried)
@@ -92,7 +99,7 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request) {
 	//
 	// DSH 不会传 realm，默认走 CN，于是「抓 Google 文档」在默认配置下必失败；这条
 	// 兜底让它在用户无感的情况下用 global 账号拿到正文。
-	if lastErr != nil && isFetchEdgeFault(lastErr) {
+	if lastErr != nil && isFetchEdgeFault(lastErr) && allowCrossFallback {
 		alt := "global"
 		if realm == "global" {
 			alt = "cn"

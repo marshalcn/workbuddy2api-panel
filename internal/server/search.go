@@ -44,7 +44,7 @@ type searchRequest struct {
 	// count 而不是 max_results）；max_results 缺省时回落到它。
 	Count int    `json:"count"`
 	Model string `json:"model"` // 可选，只取 realm 前缀
-	Realm string `json:"realm"` // 可选，优先于 model 前缀
+	Realm string `json:"realm"` // 可选：等价显式声明，仅可覆盖默认域
 	// Deep 可选：走官方综述式检索（agentic_search），回 done 帧原文
 	// （synthesis.content 带引用的综述 + results 整页正文）。实测单次 40~66s，
 	// 默认 false 保持 snippet 快路径（~1s）。
@@ -243,12 +243,18 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			`query is required（例：{"query":"玉林 电梯 维保 新规","max_results":5}）`)
 		return
 	}
-	realm, _ := resolveModel(req.Model)
-	if req.Realm != "" {
-		realm = req.Realm
+	r2, realm, realmErr := h.resolveEntryBodyRealm(r, req.Realm)
+	if realmErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
+		return
 	}
-	if realm != "global" {
-		realm = "cn"
+	if strings.TrimSpace(req.Model) != "" {
+		modelRes, modelErr := h.resolveEntryModel(r2, req.Model)
+		if modelErr != nil {
+			writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(modelErr, "invalid_request"), modelErr.Error())
+			return
+		}
+		realm = modelRes.Realm
 	}
 
 	// DeepSeek Search API 兼容层只服务「要 DeepSeek 形状」的请求：DSH 按 UA 判定，

@@ -20,7 +20,6 @@ package server
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/session"
 )
@@ -51,19 +50,24 @@ func (h *Handler) chatBusy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]map[string]any, 0, len(req.Models))
-	entryR := entryRealm(r)
-	known := h.servableModelSet(entryR)
-	for _, m := range req.Models {
-		realm, bare := resolveModel(m)
-		if !strings.Contains(m, ":") {
-			realm = entryR
+	knownByRealm := map[string]map[string]struct{}{}
+	knownFor := func(realm string) map[string]struct{} {
+		if set, ok := knownByRealm[realm]; ok {
+			return set
 		}
+		set := h.servableModelSet(realm)
+		knownByRealm[realm] = set
+		return set
+	}
+	for _, m := range req.Models {
 		lvl := busyLevelUnknown
-		if _, ok := known[bare]; ok {
-			if h.cfg.Pool != nil && h.cfg.Pool.ModelBlockedForRealm(bare, realm).Blocked {
-				lvl = busyLevelBusy
-			} else {
-				lvl = busyLevelIdle
+		if res, merr := h.resolveEntryModel(r, m); merr == nil {
+			if _, ok := knownFor(res.Realm)[res.Bare]; ok {
+				if h.cfg.Pool != nil && h.cfg.Pool.ModelBlockedForRealm(res.Bare, res.Realm).Blocked {
+					lvl = busyLevelBusy
+				} else {
+					lvl = busyLevelIdle
+				}
 			}
 		}
 		out = append(out, map[string]any{"model": m, "busy_level": lvl})
@@ -89,8 +93,7 @@ func (h *Handler) servableModelSet(realm string) map[string]struct{} {
 		if id == "" {
 			continue
 		}
-		_, bare := resolveModel(id)
-		set[bare] = struct{}{}
+		set[id] = struct{}{}
 	}
 	return set
 }

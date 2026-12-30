@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/logfmt"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
@@ -383,7 +384,7 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("GET /v1/3d/{job_id}", h.withAuth(h.threeDTasks))
 	// MCP（Streamable HTTP 子集，JSON-RPC 2.0）：把本网关的媒体能力做成工具面，见 mcp.go。
 	h.mux.HandleFunc("POST /mcp", h.withAuth(h.mcpPost))
-	h.mux.HandleFunc("GET /mcp", h.mcpMethodNotAllowed)
+	h.mux.HandleFunc("GET /mcp", h.withAuth(h.mcpMethodNotAllowed))
 	// 实验特性：OpenAI 兼容嵌入（features.embeddings_enabled，默认关闭；关着时回 403）。
 	h.mux.HandleFunc("POST /v1/embeddings", h.withAuth(h.embeddings))
 	// 实验特性：水印裁切（features.watermark_strip_enabled，默认关闭；关着时回 403）。
@@ -809,7 +810,7 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 	}
 	realm, bareModel := modelRes.Realm, modelRes.Bare
 	if target, ok := h.modelAlias(realm, bareModel); ok && target != "" {
-		realm, bareModel = resolveModel(target)
+		realm, bareModel = entry.ParseModelRef(target)
 	}
 	modelAvailable, poolAvailable := h.cfg.Pool.CapacityForModel(bareModel, realm)
 	if h.hiddenModel(realm, bareModel) {
@@ -1514,7 +1515,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					obj["model"] = target
 					if nb, merr := json.Marshal(obj); merr == nil {
 						body = nb
-						realm, bareModel = resolveModel(target)
+						realm, bareModel = entry.ParseModelRef(target)
 						routeModel = target
 						routed = true
 						log.Printf("INFO: [server] model route applied: %s -> %s", peek.Model, target)
@@ -1531,7 +1532,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					obj["model"] = aliasTarget
 					if nb, merr := json.Marshal(obj); merr == nil {
 						body = nb
-						realm, bareModel = resolveModel(aliasTarget)
+						realm, bareModel = entry.ParseModelRef(aliasTarget)
 						modelEcho = peek.Model
 						routeModel = aliasTarget
 						log.Printf("INFO: [server] model alias applied: %s -> %s", peek.Model, aliasTarget)

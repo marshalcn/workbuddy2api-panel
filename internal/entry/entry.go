@@ -404,6 +404,21 @@ func SplitModelPrefix(model string) (prefixRealm, bare string, has bool) {
 	}
 }
 
+// ParseModelRef 解析内部保存的带旧前缀模型引用（别名/路由目标、粘性会话键等）。
+// 与请求入口无关：裸名归 cn，前缀为 cn / global / intl 时剥掉并归一到内部域。
+// 请求模型入口解析仍必须走 ResolveModelName，不能用本函数替代。
+func ParseModelRef(model string) (realm, bare string) {
+	prefix, bare, has := SplitModelPrefix(model)
+	if !has {
+		return RealmCN, model
+	}
+	r, ok := NormalizeRealm(prefix)
+	if !ok {
+		return RealmCN, model
+	}
+	return r, bare
+}
+
 // ModelResolution 模型名解析结果。
 type ModelResolution struct {
 	Realm         string

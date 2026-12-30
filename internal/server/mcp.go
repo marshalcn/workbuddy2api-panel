@@ -46,7 +46,8 @@ const mcpInstructions = `WorkBuddy 媒体网关（生图 / 改图 / 生视频）
 - 生视频：generate_video 是异步任务。默认阻塞等到出片（minimax 约 2 分钟、kling 约 8 分钟），
   wait=false 则立刻返回 task_id，再用 get_video_task 查。
 - 成品都是签名直链（图片约 24 小时、视频约 12 小时有效），需要长期保存请自行下载。
-- 模型名带域前缀：cn: 国内池、global: 国际池。不确定有什么模型就先调 list_generation_models。
+- 域由当前入口决定（/cn、/intl 路径前缀或入口 API Key 绑定）；模型名填裸名，不带域前缀。
+  不确定当前入口有什么模型就先调 list_generation_models。
 - 去水印（可选功能，默认关闭）：strip_watermark 把成品图底部的纯白留白整条裁掉，
   右下角「AI生成 / WORKBUDD>.」水印随之消失。本地处理、不扣积分；留白不足会回 isError
   并给出实测像素数，此时先用 edit_image 把下方约 1/3 涂白再调一次。
@@ -210,7 +211,7 @@ func (h *Handler) mcpCallTool(ctx context.Context, params json.RawMessage) (any,
 	}
 	switch p.Name {
 	case "list_generation_models":
-		return h.mcpListModels(args), nil
+		return h.mcpListModels(ctx, args), nil
 	case "generate_image":
 		return h.mcpProxyCall(ctx, args, "/v1/images/generations", func(w http.ResponseWriter, r *http.Request) { h.images(w, r, false) })
 	case "edit_image":
@@ -249,10 +250,12 @@ func mcpRealmArg(args map[string]any) (string, *mcpRPCError) {
 	switch v := strings.ToLower(strings.TrimSpace(s)); v {
 	case "", "all":
 		return "", nil
-	case "cn", "global":
-		return v, nil
+	case "cn":
+		return "cn", nil
+	case "global", "intl":
+		return "global", nil
 	default:
-		return "", &mcpRPCError{Code: -32602, Message: "Invalid params: realm 只接受 cn / global / all，got " + s}
+		return "", &mcpRPCError{Code: -32602, Message: "Invalid params: realm 只接受 cn / global / intl / all，got " + s}
 	}
 }
 
@@ -506,14 +509,12 @@ func mcpWrapResponse(rec *httptest.ResponseRecorder) map[string]any {
 	return out
 }
 
-// mcpListModels 列出可用的媒体模型（读目录旁路留存，零上游请求，不花钱）。
-func (h *Handler) mcpListModels(args map[string]any) any {
+// mcpListModels 列出当前入口域可用的媒体模型（读目录旁路留存，零上游请求，不花钱）。
+// 输出裸模型名：域由请求入口决定，同一工具在 cn/global 入口分别列出该域目录。
+func (h *Handler) mcpListModels(ctx context.Context, args map[string]any) any {
 	kind, _ := args["kind"].(string)
 	kind = strings.TrimSpace(kind)
-	realms := []string{"cn"}
-	if h.cfg.GlobalEnabled {
-		realms = append(realms, "global")
-	}
+	realm := entryRealmFromContext(ctx)
 	type item struct {
 		ID          string   `json:"id"`
 		Kind        string   `json:"kind"`
@@ -525,28 +526,28 @@ func (h *Handler) mcpListModels(args map[string]any) any {
 	}
 	var items []item
 	if h.cfg.Upstream != nil {
-		for _, realm := range realms {
-			for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
-				if kind != "" && mi.GenerationKind != kind {
-					continue
-				}
-				if h.hiddenModel(realm, mi.ID) || !h.allowedModel(realm, mi.ID) {
-					continue
-				}
-				items = append(items, item{
-					ID: realm + ":" + mi.ID, Kind: mi.GenerationKind, Tags: mi.Tags,
-					Realm: realm, Vendor: mi.Vendor, Name: mi.Name, SupportsImg: mi.SupportsImages,
-				})
+		for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
+			if kind != "" && mi.GenerationKind != kind {
+				continue
 			}
+			if h.hiddenModel(realm, mi.ID) || !h.allowedModel(realm, mi.ID) {
+				continue
+			}
+			items = append(items, item{
+				ID: mi.ID, Kind: mi.GenerationKind, Tags: mi.Tags,
+				Realm: realm, Vendor: mi.Vendor, Name: mi.Name, SupportsImg: mi.SupportsImages,
+			})
 		}
 	}
 	payload := map[string]any{
+		"realm":  realm,
 		"models": items,
 		"notes": []string{
-			"图片：generate_image（文生图）/ edit_image（图生图），模型名带 cn: / global: 前缀。",
+			"域由当前入口决定（路径前缀或入口 API Key）；模型名填裸名。",
+			"图片：generate_image（文生图）/ edit_image（图生图）。",
 			"视频：generate_video（异步，默认等到出片），秒数范围由上游定（实测 4-15 秒）。",
 			"成品是签名直链：图片约 24h、视频约 12h 有效。",
-			"生图约 5.7 积分/张（cn:hunyuan-image-alpha），视频 4 秒约 57 积分（cn:minimax-video-h3）。",
+			"生图约 5.7 积分/张，视频 4 秒约 57 积分（按当前域目录为准）。",
 		},
 	}
 	// 3D 是开关功能：关着时不列出，免得模型以为能调。
@@ -555,7 +556,7 @@ func (h *Handler) mcpListModels(args map[string]any) any {
 			{"id": "hy-3d", "kind": "3d", "versions": []string{"3.0", "3.1"}, "tool": "generate_3d"},
 		}
 		payload["notes"] = append([]string{
-			"3D：generate_3d 使用原 cn 账号池，model 参数填版本 3.0 / 3.1；默认异步返回 job_id，普通生成约 20 积分。",
+			"3D：generate_3d 使用当前入口域账号池，model 参数填版本 3.0 / 3.1；默认异步返回 job_id，普通生成约 20 积分。",
 		}, payload["notes"].([]string)...)
 	}
 	return map[string]any{

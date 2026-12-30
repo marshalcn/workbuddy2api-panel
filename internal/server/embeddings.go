@@ -36,7 +36,7 @@ type embeddingsRequest struct {
 	// Input 支持 OpenAI 的两种常用形态：单条字符串 / 字符串数组。
 	// 分词数组（[][]int）不接——上游只认文本，转发无意义。
 	Input any `json:"input"`
-	// Realm 可选，直接指定取号域（优先于 model 前缀）。
+	// Realm 可选：等价显式声明，仅可覆盖默认域；与路径/密钥/显式头冲突时报错。
 	Realm string `json:"realm"`
 }
 
@@ -159,15 +159,19 @@ func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 域：realm 显式优先，其次模型自带前缀（cn: / global:），都没有 → cn。
+	// 入口域为权威；请求体 realm 等价显式声明（仅覆盖默认域），模型旧前缀走统一兼容。
 	// 与对话不同，**剥掉**前缀再发给上游：上游目录里的模型 id 不带域前缀（bge-m3）。
-	realm, bare := resolveModel(model)
-	if req.Realm != "" {
-		realm = req.Realm
+	r2, _, realmErr := h.resolveEntryBodyRealm(r, req.Realm)
+	if realmErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
+		return
 	}
-	if realm != "global" {
-		realm = "cn"
+	modelRes, modelErr := h.resolveEntryModel(r2, model)
+	if modelErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(modelErr, "invalid_request"), modelErr.Error())
+		return
 	}
+	realm, bare := modelRes.Realm, modelRes.Bare
 	if bare == "" {
 		bare = model
 	}

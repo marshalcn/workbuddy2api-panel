@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/logfmt"
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
@@ -1135,6 +1136,9 @@ func bareModelOf(body []byte) string {
 	if json.Unmarshal(bytes.TrimSpace(body), &obj) != nil {
 		return "?"
 	}
-	_, bare := resolveModel(obj.Model)
+	_, bare, has := entry.SplitModelPrefix(obj.Model)
+	if !has {
+		return obj.Model
+	}
 	return bare
 }

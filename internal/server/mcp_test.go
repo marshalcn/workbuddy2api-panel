@@ -267,7 +267,7 @@ func TestMCPToolBusinessErrorIsError(t *testing.T) {
 	}
 }
 
-// TestMCPListModels 列模型工具：读目录旁路留存，给出带前缀的 id 与 kind，不产生上游请求。
+// TestMCPListModels 列模型工具：读目录旁路留存，按当前入口域给出裸名 id 与 kind，不产生上游请求。
 func TestMCPListModels(t *testing.T) {
 	resetDynamicModelsCache()
 	t.Cleanup(resetDynamicModelsCache)
@@ -294,7 +294,7 @@ func TestMCPListModels(t *testing.T) {
 		t.Fatalf("kind=video 应只有一条（%v）：%v", models, sc)
 	}
 	m, _ := models[0].(map[string]any)
-	if m["id"] != "cn:minimax-video-h3" || m["kind"] != "video" {
+	if m["id"] != "minimax-video-h3" || m["kind"] != "video" {
 		t.Fatalf("列出的视频模型不对：%v", m)
 	}
 	notes, _ := sc["notes"].([]any)

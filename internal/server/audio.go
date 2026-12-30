@@ -53,7 +53,7 @@ type speechRequest struct {
 	Input string `json:"input"`
 	// ResponseFormat 只支持 wav / pcm：上游给的是 PCM，声称 mp3 等于撒谎。
 	ResponseFormat string `json:"response_format"`
-	// Realm 可选，直接指定取号域（优先于 model 前缀）。
+	// Realm 可选：等价显式声明，仅可覆盖默认域；与路径/密钥/显式头冲突时报错。
 	Realm string `json:"realm"`
 }
 
@@ -79,20 +79,21 @@ func wavFromPCM(pcm []byte, sampleRate int) []byte {
 	return b.Bytes()
 }
 
-// audioRealm 取号域：realm 显式优先，其次 model 的 cn:/global: 前缀，都没有 → cn。
-// （OpenAI 客户端填的 model 是 tts-1 这类占位名，没有前缀就是 cn，不会被当模型转发。）
-func audioRealm(reqRealm, model string) string {
-	realm, bare := resolveModel(model)
-	if bare == model { // 模型名没有域前缀
-		realm = "cn"
+// audioRealm 取号域：入口域为权威；请求体 realm 等价显式声明（仅能覆盖默认域），
+// model 若带旧前缀则走统一兼容解析（OpenAI 的 tts-1 占位名通常无前缀）。
+func (h *Handler) audioRealm(r *http.Request, reqRealm, model string) (string, error) {
+	r2, realm, err := h.resolveEntryBodyRealm(r, reqRealm)
+	if err != nil {
+		return "", err
 	}
-	if reqRealm != "" {
-		realm = reqRealm
+	if strings.TrimSpace(model) != "" {
+		res, merr := h.resolveEntryModel(r2, model)
+		if merr != nil {
+			return "", merr
+		}
+		realm = res.Realm
 	}
-	if realm != "global" {
-		realm = "cn"
-	}
-	return realm
+	return realm, nil
 }
 
 // speech POST /v1/audio/speech：OpenAI 形状的文本转语音。
@@ -129,7 +130,11 @@ func (h *Handler) speech(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("response_format %q 不支持：上游只产出 PCM，可选 wav / pcm", req.ResponseFormat))
 		return
 	}
-	realm := audioRealm(req.Realm, req.Model)
+	realm, realmErr := h.audioRealm(r, req.Realm, req.Model)
+	if realmErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
+		return
+	}
 
 	// 记账：与 videos 同一条管道（台账行由 ServeHTTP 的 isChatEntry 接管，这里补
 	// 账号/模型/结果）。校验失败的返回不挂 stat——那些是客户端错误、没选号。
@@ -241,7 +246,11 @@ func (h *Handler) transcriptions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "audio file is empty")
 		return
 	}
-	realm := audioRealm(r.FormValue("realm"), r.FormValue("model"))
+	realm, realmErr := h.audioRealm(r, r.FormValue("realm"), r.FormValue("model"))
+	if realmErr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
+		return
+	}
 	// OpenAI 的 response_format：json（默认）/ text 可选；srt/vtt/verbose_json 要时间戳，
 	// 上游不返回，明确拒掉而不是静默回 json。
 	format := strings.ToLower(strings.TrimSpace(r.FormValue("response_format")))

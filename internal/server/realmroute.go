@@ -11,6 +11,7 @@
 package server
 
 import (
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"slices"
 	"strings"
 )
@@ -148,7 +149,7 @@ func (h *Handler) routedModelEntries(listed []map[string]any, realm string) []ma
 		if !ok {
 			continue
 		}
-		targetRealm, bare := resolveModel(target)
+		targetRealm, bare := entry.ParseModelRef(target)
 		if targetRealm != realm {
 			continue
 		}

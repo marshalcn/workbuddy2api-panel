@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/alert"
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
 	"github.com/misakano7545/workbuddy2api-panel/internal/ratelimit"
@@ -29,7 +30,7 @@ import (
 // 权重细节，已有绑定的快路径仍直接返回原账号，不做迁移。
 func realmAwareAvailableForModel(p *pool.Pool) func(model string) []string {
 	return func(model string) []string {
-		realm, bare := server.ResolveModel(model)
+		realm, bare := entry.ParseModelRef(model)
 		return p.WeightedAvailableUIDsForModelRealm(bare, realm)
 	}
 }

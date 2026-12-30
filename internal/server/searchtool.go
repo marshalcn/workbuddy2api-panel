@@ -157,12 +157,13 @@ func probeFunctionDescription(name string) string {
 // 取回它对本工具的调用（web_search / image_generation 共用）。err 非 nil 表示探测失败，
 // 调用方降级为普通对话；calls 为空表示模型这一轮没打算用该工具。
 func (h *Handler) hostedProbe(ctx context.Context, obj map[string]any, msgs []any, toolName string) (calls []searchCall, probeMsgs []any, realm, bare string, err error) {
-	// realm 前缀是网关侧路由协议：出站与选号一律用裸模型名（与 chat 路径同一口径，
-	// 否则上游对带前缀的名字回 11102「model ... service info not found」）。
-	realm, bare = resolveModel(asString(obj["model"]))
-	if realm != "global" {
-		realm = "cn"
+	// 入口域为权威，旧前缀走统一兼容解析；出站与选号一律用裸模型名（与 chat
+	// 路径同一口径，否则上游对带前缀的名字回 11102「model ... service info not found」）。
+	res, merr := h.resolveEntryModelByInfo(entryAuthFromContext(ctx), asString(obj["model"]))
+	if merr != nil {
+		return nil, nil, "", "", merr
 	}
+	realm, bare = res.Realm, res.Bare
 	tools, _ := obj["tools"].([]any)
 	probeTools := append(append([]any{}, tools...), toolProbeFunction(toolName))
 	probe := map[string]any{"model": bare, "messages": msgs, "tools": probeTools, "stream": false}
