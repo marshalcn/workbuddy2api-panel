@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 )
 
 // Snapshot 一次读取的不可变配置视图。
@@ -85,6 +87,18 @@ type Snapshot struct {
 	// SessionTuning 会话粘性按模型自动调参（config session_sticky 节）的热配置。
 	// 由 cachestat.Tuner 读取；修改后保存即生效。
 	SessionTuning SessionTuning
+	// DefaultRealm 网关默认域（config gateway.default_realm，cn / global）：请求
+	// 没有显式入口、密钥也未绑定域时使用；空 = 兜底 cn。热生效。
+	DefaultRealm string
+	// APIKeys 入口密钥只读副本（config gateway.api_keys，已归一化，仅启用项参与
+	// 鉴权；密钥原文只在这里与配置里，日志/归档不得输出）。热生效。
+	APIKeys []entry.APIKey
+	// RealmFallbackEnabled 跨入口回退开关（config gateway.realm_fallback_enabled，
+	// 默认关闭；仅 global → cn 单向且显式入口不回退）。热生效。
+	RealmFallbackEnabled bool
+	// LegacyModelPrefix 旧模型域前缀兼容窗口（config gateway.legacy_model_prefix）：
+	// 老配置升级默认开启、新配置默认关闭。热生效。
+	LegacyModelPrefix bool
 }
 
 // SessionTuning 会话粘性 TTL 的运行期设置。

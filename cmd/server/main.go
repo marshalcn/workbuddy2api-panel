@@ -460,6 +460,10 @@ func main() {
 	allowedModels, allowlistEnabled := livecfg.NormalizeAllowedModels(cfg.Models.Allowed)
 	live := livecfg.New(livecfg.Snapshot{
 		APIKey:                cfg.APIKey,
+		DefaultRealm:          cfg.Gateway.DefaultRealm,
+		APIKeys:               cfg.EntryKeys(),
+		RealmFallbackEnabled:  cfg.Gateway.RealmFallbackEnabled,
+		LegacyModelPrefix:     cfg.Gateway.LegacyModelPrefix,
 		SoftCooldown:          cfg.SoftRateDur,
 		SanitizeFingerprints:  cfg.Features.SanitizeBlacklistFingerprints,
 		EmbeddingsEnabled:     cfg.Features.EmbeddingsEnabled,
@@ -1164,8 +1168,9 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	if err := newCfg.normalize(); err != nil {
 		return nil, err
 	}
-	// 面板也能把 listen 改成非回环 / 把 api_key 清空：保存时就挡住（issue #458）。
-	if err := insecureKeyError(newCfg.Listen, newCfg.APIKey); err != nil {
+	// 面板也能把 listen 改成非回环 / 把 api_key 清空 / 配置入口密钥却没有管理密钥：
+	// 保存时就挡住（issue #458 + 入口密钥权限分层）。
+	if err := validateGatewayAuth(newCfg); err != nil {
 		return nil, err
 	}
 
@@ -1204,6 +1209,10 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	newAllowedModels, newAllowlistEnabled := livecfg.NormalizeAllowedModels(newCfg.Models.Allowed)
 	live.Store(livecfg.Snapshot{
 		APIKey:                newCfg.APIKey,
+		DefaultRealm:          newCfg.Gateway.DefaultRealm,
+		APIKeys:               newCfg.EntryKeys(),
+		RealmFallbackEnabled:  newCfg.Gateway.RealmFallbackEnabled,
+		LegacyModelPrefix:     newCfg.Gateway.LegacyModelPrefix,
 		SoftCooldown:          newCfg.SoftRateDur,
 		SanitizeFingerprints:  newCfg.Features.SanitizeBlacklistFingerprints,
 		EmbeddingsEnabled:     newCfg.Features.EmbeddingsEnabled,

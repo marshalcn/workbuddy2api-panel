@@ -1,6 +1,13 @@
 {
   "listen": "127.0.0.1:7863",
   "api_key": "test_key",
+  "gateway": {
+    "_comment": "入口化（国际版/国内版）：由入口/密钥/默认域决定走哪个域，模型名一律裸名。旧 api_key 与 WB2A_API_KEY 是管理密钥（可管理面板），gateway.api_keys 是普通入口密钥（只能调用推理端点，且配置它们时必须同时有有效管理密钥）。",
+    "default_realm": "cn",
+    "api_keys": [],
+    "realm_fallback_enabled": false,
+    "legacy_model_prefix": false
+  },
   "state_file": "./data/state.json",
   "auth_dir": "./auths",
   "dns_servers": [],

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
 	"github.com/misakano7545/workbuddy2api-panel/internal/prompt"
@@ -31,9 +32,28 @@ import (
 // Config 顶层配置。
 type Config struct {
 	Listen    string `json:"listen"`     // "127.0.0.1:7863"（缺省只绑回环）
-	APIKey    string `json:"api_key"`    // 空 = 不鉴权
+	APIKey    string `json:"api_key"`    // 空 = 不鉴权；配置入口密钥时升格为管理密钥（admin/master）
 	AuthDir   string `json:"auth_dir"`   // %APPDATA%\workbuddy2api（旧目录自动迁移）
 	StateFile string `json:"state_file"` // ./data/state.json
+
+	// Gateway 入口化配置：默认域、入口密钥列表、跨入口回退与旧模型前缀兼容窗口。
+	// 这些字段经 livecfg 快照热生效（面板保存即生效，无需重启）。
+	Gateway struct {
+		// DefaultRealm 网关默认域（"cn" / "global"，接受 "intl" 归一化为 "global"）。
+		// 请求没有显式路径入口、密钥未绑定域、也没有 X-Realm/?realm= 时使用；
+		// 空值归一化为 "cn"（保持老部署默认行为）。
+		DefaultRealm string `json:"default_realm"`
+		// APIKeys 入口密钥列表：用于调用推理端点，可绑定域（空=跟随默认域）并附带
+		// 可选模型/账号限制与并发/每日限额。普通入口密钥不能访问面板与管理接口。
+		// 旧 api_key 与 WB2A_API_KEY 作为管理密钥保留，不写入本列表。
+		APIKeys []entry.APIKey `json:"api_keys"`
+		// RealmFallbackEnabled 跨入口回退开关（默认 false）：仅 global → cn 单向，
+		// 仅对未显式绑定入口的请求生效，专属模型不回退。
+		RealmFallbackEnabled bool `json:"realm_fallback_enabled"`
+		// LegacyModelPrefix 旧模型域前缀（cn: / global:）兼容窗口。老配置升级
+		//（文件里没有 gateway 节）默认开启；新配置/显式 gateway 节缺该键默认关闭。
+		LegacyModelPrefix bool `json:"legacy_model_prefix"`
+	} `json:"gateway"`
 
 	// DNSServers 出站解析用的 DNS 服务器（空 = 用系统解析器）；也可用 WB2A_DNS 覆盖
 	// （逗号分隔）。给没有 /etc/resolv.conf 的环境用：Android 上 Go 的解析器会退回
@@ -1060,6 +1080,9 @@ func Default() *Config {
 		AuthDir:   defaultAuthDir(),
 		StateFile: "./data/state.json",
 	}
+	// 入口化默认值：默认域 cn（老部署行为零变化）；legacy_model_prefix 默认 false
+	//（新生成配置关闭旧前缀；加载缺 gateway 节的老配置时在 ParseConfigInto 里翻成 true）。
+	c.Gateway.DefaultRealm = entry.RealmCN
 	c.Cooldown.SoftRate = "600s"
 	c.Cooldown.SoftRateMax = "2h"
 	c.Server.ReadTimeout = "300s"
@@ -1229,9 +1252,9 @@ func Load(path string) (*Config, error) {
 	if err := c.normalize(); err != nil {
 		return nil, err
 	}
-	// 非回环监听 + 空/样例占位 api_key = 对外无有效鉴权（issue #458）：直接拒绝启动，
-	// 而不是只打一条 WARN。放在 env 覆盖之后：WB2A_API_KEY / WB2A_LISTEN 都算数。
-	if err := insecureKeyError(c.Listen, c.APIKey); err != nil {
+	// 管理密钥/入口密钥守卫：放在 env 覆盖之后，WB2A_API_KEY / WB2A_LISTEN 都算数。
+	// 见 validateGatewayAuth（含 issue #458 的非回环守卫）。
+	if err := validateGatewayAuth(c); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1263,6 +1286,14 @@ func FillMissingConfigKeys(path string) ([]string, error) {
 	def, err := defaultConfigMap()
 	if err != nil {
 		return nil, err
+	}
+	// 老配置（没有 gateway 节）补齐入口配置时，兼容窗口要按升级策略默认开启：
+	// 这里补进去的 legacy_model_prefix 必须是 true，否则下次启动会因「已有 gateway
+	// 节」被判成新配置而悄悄关闭兼容窗口。
+	if _, hasGateway := cur["gateway"]; !hasGateway {
+		if gw, ok := def["gateway"].(map[string]any); ok {
+			gw["legacy_model_prefix"] = true
+		}
 	}
 	added := mergeMissingKeys(cur, def, "")
 	if len(added) == 0 {
@@ -1324,13 +1355,42 @@ func mergeMissingKeys(dst, def map[string]any, prefix string) []string {
 // UTF-8 BOM 在这里剥（saveConfig 用 os.ReadFile 直读，不过 safefile.Read）。
 func ParseConfigInto(raw []byte, c *Config) (*Config, error) {
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	hasGateway, hasLegacyPrefix := gatewayConfigPresence(raw)
 	if err := json.Unmarshal(raw, c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	// legacy_model_prefix 的默认值取决于配置是否已经入口化（迁移策略）：
+	//   - 文件里没有 gateway 节：老配置，兼容窗口默认开启（零手工迁移）；
+	//   - 有 gateway 节但省略该键：新配置，默认关闭；
+	//   - 显式写了该键：以文件值为准（json.Unmarshal 已覆盖）。
+	if !hasGateway {
+		c.Gateway.LegacyModelPrefix = true
+	} else if !hasLegacyPrefix {
+		c.Gateway.LegacyModelPrefix = false
 	}
 	if err := c.normalize(); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// gatewayConfigPresence 探测原始配置里是否存在 gateway 节与 legacy_model_prefix 键。
+// 解析失败时返回 false,false，随后正式 Unmarshal 会报出具体错误。
+func gatewayConfigPresence(raw []byte) (hasGateway, hasLegacyPrefix bool) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return false, false
+	}
+	gwRaw, ok := top["gateway"]
+	if !ok {
+		return false, false
+	}
+	var gw map[string]json.RawMessage
+	if err := json.Unmarshal(gwRaw, &gw); err != nil {
+		return true, false
+	}
+	_, hasLegacyPrefix = gw["legacy_model_prefix"]
+	return true, hasLegacyPrefix
 }
 
 // ParseConfig 基于默认值解析一段配置 JSON（等价于 Load 的文件分支，但不读环境变量）。
@@ -1707,6 +1767,56 @@ func trimRedactList(in []string) []string {
 	return out
 }
 
+// normalizeGateway 校验并归一化 gateway 节：默认域、入口密钥列表、以及入口密钥
+// 与管理密钥不得重复（同一把密钥同时是管理面和入口会产生权限歧义）。
+func (c *Config) normalizeGateway() error {
+	rawDefault := strings.TrimSpace(c.Gateway.DefaultRealm)
+	if rawDefault == "" {
+		c.Gateway.DefaultRealm = entry.RealmCN
+	} else {
+		r, err := entry.CanonicalRealm(rawDefault)
+		if err != nil {
+			return fmt.Errorf("gateway.default_realm: %w", err)
+		}
+		c.Gateway.DefaultRealm = r
+	}
+	keys, err := entry.NormalizeKeys(c.Gateway.APIKeys)
+	if err != nil {
+		return fmt.Errorf("gateway.api_keys: %w", err)
+	}
+	c.Gateway.APIKeys = keys
+	admin := strings.TrimSpace(c.APIKey)
+	for i, k := range c.Gateway.APIKeys {
+		if admin != "" && k.Key == admin {
+			return fmt.Errorf("gateway.api_keys 第 %d 项（%s）: key 与 api_key 重复（入口密钥不能复用管理密钥）", i+1, k.ID)
+		}
+	}
+	return nil
+}
+
+// EntryKeys 返回入口密钥的深拷贝（用于构建 livecfg 只读快照）。
+func (c *Config) EntryKeys() []entry.APIKey {
+	return entry.CloneKeys(c.Gateway.APIKeys)
+}
+
+// validAdminKey 判断是否配置了非占位的管理密钥。
+func validAdminKey(apiKey string) bool {
+	k := strings.TrimSpace(apiKey)
+	return k != "" && k != "test_key"
+}
+
+// validateGatewayAuth 校验启动/保存时的凭据安全边界：
+//   - 配置了任意入口密钥时，必须有有效的管理密钥（api_key / WB2A_API_KEY）：
+//     入口密钥不能管理面板，不能让面板处于无管理密钥的裸奔状态；
+//   - 其余情况沿用 issue #458 守卫：非回环监听 + 空/样例占位 api_key 拒绝启动/保存。
+func validateGatewayAuth(c *Config) error {
+	if len(c.Gateway.APIKeys) > 0 && !validAdminKey(c.APIKey) {
+		return fmt.Errorf("配置了 gateway.api_keys 但管理密钥 api_key 为空或为样例占位符 test_key——" +
+			"入口密钥只能调用推理端点，不能管理面板；请设置 api_key 或环境变量 WB2A_API_KEY")
+	}
+	return insecureKeyError(c.Listen, c.APIKey)
+}
+
 // insecureKeyError 非回环监听 + 空/样例占位 api_key 时返回错误（issue #458）。
 //
 // 空 api_key = 完全无鉴权（httpauth.VerifyBearer 对空 key 恒放行）；样例占位符
@@ -1737,6 +1847,9 @@ func (c *Config) normalize() error {
 	var err error
 	if strings.TrimSpace(c.AuthDir) == "" {
 		c.AuthDir = defaultAuthDir()
+	}
+	if err = c.normalizeGateway(); err != nil {
+		return err
 	}
 	// 裸名域偏好（issue #320）：写错的值静默跳过等于「配了不生效」，保存时就点名。
 	switch v := strings.ToLower(strings.TrimSpace(c.Models.BareRealm)); v {
