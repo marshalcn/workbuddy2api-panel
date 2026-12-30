@@ -46,7 +46,10 @@ var threeDProbeConfig = probeConfig{
 type threeDTaskOwner struct {
 	UID, Realm string
 	Model      string
-	Created    time.Time
+	// 提交者入口密钥身份快照（id/name，绝不存密钥原文）；空 = 管理密钥/未鉴权或旧记录。
+	KeyID   string
+	KeyName string
+	Created time.Time
 	// Charged 已记账标记：查到终态时按 ResultCreditConsumed 记一次，重复查询不再记。
 	Charged bool
 	// 用量快照：上游 credit 只在第一次查到终态时回，之后重复查询不带，不记住就会丢账。
@@ -81,12 +84,16 @@ func newThreeDTaskStore() *threeDTaskStore {
 }
 
 func (s *threeDTaskStore) put(id, uid, realm, model string, state upstream.ThreeDState) {
+	s.putWithKey(id, uid, realm, model, "", "", state)
+}
+
+func (s *threeDTaskStore) putWithKey(id, uid, realm, model, keyID, keyName string, state upstream.ThreeDState) {
 	if s == nil || id == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.m[id] = &threeDTaskOwner{UID: uid, Realm: realm, Model: model, Created: time.Now(), State: state, HasState: true}
+	s.m[id] = &threeDTaskOwner{UID: uid, Realm: realm, Model: model, KeyID: keyID, KeyName: keyName, Created: time.Now(), State: state, HasState: true}
 	s.gcLocked()
 }
 
@@ -95,6 +102,10 @@ func (s *threeDTaskStore) put(id, uid, realm, model string, state upstream.Three
 // charged 传「收养时任务是否已到终态」：已完成的任务多半在重启前被查过、记过账，再记一次就是
 // 重复计入；还在跑的任务不可能在任何地方记过账，留到终态时照常记一次。
 func (s *threeDTaskStore) adopt(id, uid, realm, model string, charged bool) {
+	s.adoptWithKey(id, uid, realm, model, "", "", charged)
+}
+
+func (s *threeDTaskStore) adoptWithKey(id, uid, realm, model, keyID, keyName string, charged bool) {
 	if s == nil || id == "" || uid == "" {
 		return
 	}
@@ -103,7 +114,7 @@ func (s *threeDTaskStore) adopt(id, uid, realm, model string, charged bool) {
 	if _, ok := s.m[id]; ok {
 		return
 	}
-	s.m[id] = &threeDTaskOwner{UID: uid, Realm: realm, Model: model, Created: time.Now(), Charged: charged}
+	s.m[id] = &threeDTaskOwner{UID: uid, Realm: realm, Model: model, KeyID: keyID, KeyName: keyName, Created: time.Now(), Charged: charged}
 }
 
 func (s *threeDTaskStore) get(id string) (threeDTaskOwner, bool) {
@@ -328,7 +339,8 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		if state.Status == "" {
 			state.Status = "SUBMITTED"
 		}
-		h.threeDLedger.put(state.JobID, a.UID, realm, model, state)
+		keyID, keyName := entryTaskKeyIdentity(r)
+		h.threeDLedger.putWithKey(state.JobID, a.UID, realm, model, keyID, keyName, state)
 		log.Printf("3d %s: 任务已提交 job=%s", logfmt.Label(a.UID, a.Nickname), state.JobID)
 		if !wait {
 			writeJSON(w, http.StatusOK, h.threeDPayload(state.JobID, state, model))
@@ -578,7 +590,12 @@ func (h *Handler) threeDTasks(w http.ResponseWriter, r *http.Request) {
 	defer st.done()
 	owner, ok := h.threeDLedger.get(id)
 	if !ok {
-		// 台账里没有（进程重启 / 超容量 / 别处提交）：有界探测自愈，与视频同一套机制。
+		// 入口密钥无法证明对未知/重启前任务的所有权：不探测、不收养；管理面保持自愈探测。
+		if entryKeyScoped(r) {
+			st.status, st.outcome = http.StatusNotFound, "http_error"
+			writeOpenAIError(w, http.StatusNotFound, "task_not_found", "查不到此 3D 任务")
+			return
+		}
 		h.pollUnknownThreeDTask(r.Context(), w, st, id)
 		return
 	}
@@ -586,7 +603,7 @@ func (h *Handler) threeDTasks(w http.ResponseWriter, r *http.Request) {
 	if ownerRealm == "" {
 		ownerRealm = "cn"
 	}
-	if entryRealm(r) != ownerRealm {
+	if !entryTaskAccessAllowed(r, ownerRealm, owner.KeyID) {
 		st.status, st.outcome = http.StatusNotFound, "http_error"
 		writeOpenAIError(w, http.StatusNotFound, "task_not_found", "查不到此 3D 任务")
 		return

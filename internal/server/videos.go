@@ -66,9 +66,12 @@ const videoRateLimitBackoff = 30 * time.Second
 
 // videoTaskOwner 任务台账条目：上游任务只对提交它的账号可见，查询必须回到同一账号。
 type videoTaskOwner struct {
-	UID     string
-	Realm   string
-	Model   string
+	UID   string
+	Realm string
+	Model string
+	// 提交者入口密钥身份快照（id/name，绝不存密钥原文）；空 = 管理密钥/未鉴权或旧记录。
+	KeyID   string
+	KeyName string
 	Created time.Time
 	// Charged 已记账标记：轮询到 completed 时按 usage.credit 记一次，重复查询不再记。
 	Charged bool
@@ -111,12 +114,16 @@ func newVideoTaskStore() *videoTaskStore {
 }
 
 func (s *videoTaskStore) put(id, uid, realm, model string) {
+	s.putWithKey(id, uid, realm, model, "", "")
+}
+
+func (s *videoTaskStore) putWithKey(id, uid, realm, model, keyID, keyName string) {
 	if s == nil || id == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.m[id] = &videoTaskOwner{UID: uid, Realm: realm, Model: model, Created: time.Now()}
+	s.m[id] = &videoTaskOwner{UID: uid, Realm: realm, Model: model, KeyID: keyID, KeyName: keyName, Created: time.Now()}
 	s.gcLocked()
 }
 
@@ -138,6 +145,10 @@ func (s *videoTaskStore) get(id string) (videoTaskOwner, bool) {
 // charged 传「收养时任务是否已到终态」：已完成的任务多半在重启前被查过、记过账，再记一次就是
 // 重复计入；还在跑的任务不可能在任何地方记过账，留到出片时照常记一次。
 func (s *videoTaskStore) adopt(id, uid, realm, model string, charged bool) {
+	s.adoptWithKey(id, uid, realm, model, "", "", charged)
+}
+
+func (s *videoTaskStore) adoptWithKey(id, uid, realm, model, keyID, keyName string, charged bool) {
 	if s == nil || id == "" || uid == "" {
 		return
 	}
@@ -146,7 +157,7 @@ func (s *videoTaskStore) adopt(id, uid, realm, model string, charged bool) {
 	if _, ok := s.m[id]; ok {
 		return
 	}
-	s.m[id] = &videoTaskOwner{UID: uid, Realm: realm, Model: model, Created: time.Now(), Charged: charged}
+	s.m[id] = &videoTaskOwner{UID: uid, Realm: realm, Model: model, KeyID: keyID, KeyName: keyName, Created: time.Now(), Charged: charged}
 }
 
 // claimCharge 尝试把任务标成「已记账」。返回 true 表示本次调用赢得了记账权
@@ -560,7 +571,8 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		st.status, st.outcome = http.StatusOK, "success"
-		h.videoLedger.put(taskID, a.UID, realm, bare)
+		keyID, keyName := entryTaskKeyIdentity(r)
+		h.videoLedger.putWithKey(taskID, a.UID, realm, bare, keyID, keyName)
 		seed := videoTaskStateFromSubmit(taskStatus)
 		if seed.Status == "" {
 			seed.Status = "queued"
@@ -1050,7 +1062,9 @@ func (h *Handler) pollVideoTask(w http.ResponseWriter, r *http.Request, taskID s
 
 	owner, known := h.videoLedger.get(taskID)
 	if !known {
-		if opt.noProbe {
+		// 入口密钥无法证明对未知/重启前任务的所有权：不探测、不收养、不泄露存在性；
+		// 管理密钥与既有 noProbe 语义保持原样（管理面可安全处理旧记录）。
+		if opt.noProbe || entryKeyScoped(r) {
 			st.status, st.outcome = http.StatusNotFound, "http_error"
 			writeVideoNotFound(w, taskID, videoNotFoundHint)
 			return
@@ -1062,7 +1076,7 @@ func (h *Handler) pollVideoTask(w http.ResponseWriter, r *http.Request, taskID s
 	if realm == "" {
 		realm = "cn"
 	}
-	if entryRealm(r) != realm {
+	if !entryTaskAccessAllowed(r, realm, owner.KeyID) {
 		st.status, st.outcome = http.StatusNotFound, "http_error"
 		writeVideoNotFound(w, taskID, videoNotFoundHint)
 		return
