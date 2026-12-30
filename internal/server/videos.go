@@ -37,7 +37,7 @@ import (
 
 const (
 	// defaultVideoModel 未点名模型时的缺省视频模型（实测最快、最便宜：4s/57.14 积分/124s）。
-	defaultVideoModel = "cn:minimax-video-h3"
+	defaultVideoModel = "minimax-video-h3"
 	// videoAttempts 提交阶段失败换号上限（与出图同量级）。
 	videoAttempts = 3
 	// videoWaitDefault 同步等待上限（只在 wait=true 时生效）：kling 实测 473s，留一倍余量。
@@ -355,28 +355,28 @@ func (s *videoTaskStore) gcLocked() {
 
 // firstAllowedGenerationVideo 白名单兜底（与首个可用出图模型同一条设计）：白名单启用时，
 // 缺省视频模型不在白名单就改选白名单内第一个 video 模型。
-func (h *Handler) firstAllowedGenerationVideo() (string, string, bool) {
+func (h *Handler) firstAllowedGenerationVideo(realm string) (string, string, bool) {
 	snap := h.loadLive()
 	if !snap.AllowlistEnabled || h.cfg.Upstream == nil {
 		return "", "", false
 	}
-	realms := []string{"cn"}
-	if h.cfg.GlobalEnabled {
-		realms = append(realms, "global")
+	if realm != "global" {
+		realm = "cn"
 	}
-	for _, realm := range realms {
-		for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
-			if mi.GenerationKind != "video" {
-				continue
-			}
-			if h.hiddenModel(realm, mi.ID) {
-				continue
-			}
-			if _, ok := snap.AllowedModels[realm+":"+mi.ID]; !ok {
-				continue
-			}
-			return realm, mi.ID, true
+	if realm == "global" && !h.cfg.GlobalEnabled {
+		return "", "", false
+	}
+	for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
+		if mi.GenerationKind != "video" {
+			continue
 		}
+		if h.hiddenModel(realm, mi.ID) {
+			continue
+		}
+		if _, ok := snap.AllowedModels[realm+":"+mi.ID]; !ok {
+			continue
+		}
+		return realm, mi.ID, true
 	}
 	return "", "", false
 }
@@ -423,15 +423,31 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 			`prompt is required（例：{"model":"`+defaultVideoModel+`","prompt":"一只猫在草地上奔跑","seconds":4}）`)
 		return
 	}
-	model, _ := req["model"].(string)
-	named := strings.TrimSpace(model) != ""
+	modelRaw, _ := req["model"].(string)
+	named := strings.TrimSpace(modelRaw) != ""
 	if !named {
-		model = defaultVideoModel
+		modelRaw = defaultVideoModel
 	}
-	realm, bare := resolveModel(model)
+	modelRes, merr := h.resolveEntryModel(r, modelRaw)
+	if merr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(merr, "invalid_request"), merr.Error())
+		return
+	}
+	realm, bare := modelRes.Realm, modelRes.Bare
+	entryR := entryRealm(r)
+	if realm == entryR {
+		if msg, ok := h.checkModelInEntryRealm(realm, bare); !ok {
+			writeOpenAIError(w, http.StatusBadRequest, "model_not_in_entry", msg)
+			return
+		}
+		if msg, ok := h.checkGenerationModelInEntryRealm(realm, bare); !ok {
+			writeOpenAIError(w, http.StatusBadRequest, "model_not_in_entry", msg)
+			return
+		}
+	}
 	if !h.allowedModel(realm, bare) {
 		if !named {
-			if fr, fb, ok := h.firstAllowedGenerationVideo(); ok {
+			if fr, fb, ok := h.firstAllowedGenerationVideo(entryR); ok {
 				realm, bare = fr, fb
 			} else {
 				writeOpenAIError(w, http.StatusBadRequest, "model_unavailable",
@@ -453,7 +469,7 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 	// not found」，那句话对用户毫无信息量——这里直接点明。目录里没有的模型放行给上游。
 	if mi, ok := h.generationModel(realm, bare); ok && mi.GenerationKind != "video" {
 		writeOpenAIError(w, http.StatusBadRequest, "model_unavailable",
-			fmt.Sprintf("%s 不是视频模型（kind=%s）；视频模型：cn:minimax-video-h3 / cn:kling-video-v3",
+			fmt.Sprintf("%s 不是视频模型（kind=%s）；视频模型：minimax-video-h3 / kling-video-v3",
 				bare, mi.GenerationKind))
 		return
 	}
@@ -551,7 +567,7 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 
 		if !waitSet || syncWait <= 0 {
 			// 缺省路径：任务号先给出去，客户端自己 GET /v1/videos/{id} 轮询（见 videoWait 的说明）。
-			writeJSON(w, http.StatusOK, videoTaskPayload(taskID, videoTaskStateFromSubmit(taskStatus), model, h.videoLedger))
+			writeJSON(w, http.StatusOK, videoTaskPayload(taskID, videoTaskStateFromSubmit(taskStatus), bare, h.videoLedger))
 			return
 		}
 		final, perr := h.awaitVideo(r.Context(), a, taskID, syncWait)
@@ -565,11 +581,11 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 			// 等待失败（账号失效/网络抖）：任务其实已提交，不能让客户端以为要重提。
 			log.Printf("videos task=%s 等待失败：%v（任务已提交，可继续查询）", taskID, perr)
 			pending := upstream.VideoTaskState{Status: "queued"}
-			writeJSON(w, http.StatusAccepted, videoTaskPayload(taskID, pending, model, h.videoLedger))
+			writeJSON(w, http.StatusAccepted, videoTaskPayload(taskID, pending, bare, h.videoLedger))
 			return
 		}
 		if !final.Done() {
-			writeJSON(w, http.StatusAccepted, videoTaskPayload(taskID, final, model, h.videoLedger))
+			writeJSON(w, http.StatusAccepted, videoTaskPayload(taskID, final, bare, h.videoLedger))
 			return
 		}
 		if !final.Succeeded() {
@@ -582,7 +598,7 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 		if h.videoLedger.claimCharge(taskID) {
 			h.recordVideoUsage(st, realm, a.UID, bare, modelRate, taskID, final, start)
 		}
-		writeJSON(w, http.StatusOK, videoTaskPayload(taskID, final, model, h.videoLedger))
+		writeJSON(w, http.StatusOK, videoTaskPayload(taskID, final, bare, h.videoLedger))
 		return
 	}
 
@@ -1041,6 +1057,11 @@ func (h *Handler) pollVideoTask(w http.ResponseWriter, r *http.Request, taskID s
 	if realm == "" {
 		realm = "cn"
 	}
+	if entryRealm(r) != realm {
+		st.status, st.outcome = http.StatusNotFound, "http_error"
+		writeVideoNotFound(w, taskID, videoNotFoundHint)
+		return
+	}
 
 	// 1) 终态快照：completed / failed 之后结果不会变，回缓存最省也最稳。
 	if cached, _, ok := h.videoLedger.cachedState(taskID); ok && cached.Done() {
@@ -1120,12 +1141,9 @@ func (h *Handler) modelRate(realm, bare string) string {
 	return h.cfg.Upstream.ModelRate(realm, bare)
 }
 
-// requestedModel 回执里的 model 字段：有裸名就补回 realm 前缀，没有就留空。
+// requestedModel 回执里的 model 字段：只回裸名（入口域由入口决定，不写回前缀）。
 func requestedModel(bare, realm string) string {
-	if bare == "" {
-		return ""
-	}
-	return realm + ":" + bare
+	return bare
 }
 
 // recordVideoUsage 出片完成时补记扣费（与出图同一套账：流水行 + 成本账本 + 用量时序）。

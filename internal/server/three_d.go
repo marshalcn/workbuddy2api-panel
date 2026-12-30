@@ -258,14 +258,21 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
+	modelRaw, _ := req["model"].(string)
+	if strings.TrimSpace(modelRaw) == "" {
+		modelRaw = "3.1"
+	}
+	modelRes, merr := h.resolveEntryModel(r, modelRaw)
+	if merr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(merr, "invalid_request"), merr.Error())
+		return
+	}
+	realm, model := modelRes.Realm, modelRes.Bare
+	req["model"] = model
 	body, err := threeDUpstreamBody(req)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
-	}
-	model, _ := req["model"].(string)
-	if model == "" {
-		model = "3.1"
 	}
 	start := time.Now()
 	st := &chatStat{start: start, model: "hy-3d", mode: "3d", toks: -1, budget: h.budget}
@@ -279,7 +286,7 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 	var lastErr error
 	tried := map[string]bool{}
 	for attempt := 0; attempt < threeDAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "hy-3d", "cn")
+		a := h.cfg.Pool.PickExcludingForRealm(tried, "hy-3d", realm)
 		if a == nil {
 			break
 		}
@@ -317,11 +324,11 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		if state.Status == "" {
 			state.Status = "SUBMITTED"
 		}
-		h.threeDLedger.put(state.JobID, a.UID, "cn", model, state)
+		h.threeDLedger.put(state.JobID, a.UID, realm, model, state)
 		log.Printf("3d %s: 任务已提交 job=%s", logfmt.Label(a.UID, a.Nickname), state.JobID)
 		if !wait {
 			writeJSON(w, http.StatusOK, h.threeDPayload(state.JobID, state, model))
-			h.recordThreeDUsage(st, a.UID, state, start)
+			h.recordThreeDUsage(st, realm, a.UID, state, start)
 			return
 		}
 		state, err = h.awaitThreeD(r.Context(), a, state.JobID, timeout)
@@ -338,7 +345,7 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		// 超时但已拿到终态时必须按终态返回并记账，不能等下一次查询才补。
 		if state.Done() {
 			h.threeDLedger.note(state.JobID, state)
-			h.recordThreeDUsage(st, a.UID, state, start)
+			h.recordThreeDUsage(st, realm, a.UID, state, start)
 			writeJSON(w, http.StatusOK, h.threeDPayload(state.JobID, state, model))
 			return
 		}
@@ -347,7 +354,7 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if lastErr == nil {
-		lastErr = errors.New("没有可用的 cn 账号")
+		lastErr = fmt.Errorf("没有可用的 %s 账号", realm)
 	}
 	writeOpenAIError(w, http.StatusBadGateway, "upstream_error", lastErr.Error())
 }
@@ -570,9 +577,18 @@ func (h *Handler) threeDTasks(w http.ResponseWriter, r *http.Request) {
 		h.pollUnknownThreeDTask(r.Context(), w, st, id)
 		return
 	}
+	ownerRealm := owner.Realm
+	if ownerRealm == "" {
+		ownerRealm = "cn"
+	}
+	if entryRealm(r) != ownerRealm {
+		st.status, st.outcome = http.StatusNotFound, "http_error"
+		writeOpenAIError(w, http.StatusNotFound, "task_not_found", "查不到此 3D 任务")
+		return
+	}
 	if owner.HasState && owner.State.Done() {
 		st.status, st.outcome = http.StatusOK, "success"
-		h.recordThreeDUsage(st, owner.UID, owner.State, start)
+		h.recordThreeDUsage(st, ownerRealm, owner.UID, owner.State, start)
 		writeJSON(w, http.StatusOK, h.threeDPayload(id, owner.State, owner.Model))
 		return
 	}
@@ -603,7 +619,7 @@ func (h *Handler) threeDTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.threeDLedger.note(id, state)
-	h.recordThreeDUsage(st, owner.UID, state, start)
+	h.recordThreeDUsage(st, ownerRealm, owner.UID, state, start)
 	st.status, st.outcome = http.StatusOK, "success"
 	writeJSON(w, http.StatusOK, h.threeDPayload(id, state, owner.Model))
 }
@@ -692,7 +708,10 @@ func (h *Handler) pollUnknownThreeDTask(ctx context.Context, w http.ResponseWrit
 	writeJSON(w, http.StatusOK, h.threeDPayload(jobID, state, owner.Model))
 }
 
-func (h *Handler) recordThreeDUsage(st *chatStat, uid string, state upstream.ThreeDState, start time.Time) {
+func (h *Handler) recordThreeDUsage(st *chatStat, realm, uid string, state upstream.ThreeDState, start time.Time) {
+	if realm == "" {
+		realm = "cn"
+	}
 	st.uid = uid
 	if state.Credit <= 0 {
 		return
@@ -705,7 +724,7 @@ func (h *Handler) recordThreeDUsage(st *chatStat, uid string, state upstream.Thr
 	st.credit, st.hasCredit = state.Credit, true
 	h.cfg.Pool.NoteModelCost(uid, "hy-3d", state.Credit, 0)
 	if h.cfg.Usage != nil {
-		h.cfg.Usage.Add(time.Now(), "cn", uid, "hy-3d", usage.Delta{
+		h.cfg.Usage.Add(time.Now(), realm, uid, "hy-3d", usage.Delta{
 			Credit: state.Credit, HasCredit: true,
 			LatencyMs: time.Since(start).Milliseconds(), HasLatency: true,
 		}, false)

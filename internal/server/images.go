@@ -37,35 +37,38 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/usage"
 )
 
-// defaultImageModel 请求未带 model 时的缺省图像模型（国内版；realm 由前缀决定）。
-const defaultImageModel = "cn:hunyuan-image-alpha"
+// defaultImageModel / defaultImageModelGlobal 请求未带 model 时按入口域的缺省出图模型。
+const (
+	defaultImageModel       = "hunyuan-image-alpha"
+	defaultImageModelGlobal = "hy-image-3.5"
+)
 
 // firstAllowedGenerationImage 白名单兜底（issue #68 设计决策 4）：从最近一次目录
 // 解析留存的出图模型里，按 cn 优先、global 其次返回第一个「白名单内且未被黑名单
 // 隐藏」的 image 模型 (realm, 裸名)。白名单未启用 / 无目录 / 无命中 → false，
 // 调用方维持默认名走拒绝路径（不做隐式放行）。
-func (h *Handler) firstAllowedGenerationImage() (string, string, bool) {
+func (h *Handler) firstAllowedGenerationImage(realm string) (string, string, bool) {
 	snap := h.loadLive()
 	if !snap.AllowlistEnabled || h.cfg.Upstream == nil {
 		return "", "", false
 	}
-	realms := []string{"cn"}
-	if h.cfg.GlobalEnabled {
-		realms = append(realms, "global")
+	if realm != "global" {
+		realm = "cn"
 	}
-	for _, realm := range realms {
-		for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
-			if mi.GenerationKind != "image" {
-				continue
-			}
-			if h.hiddenModel(realm, mi.ID) {
-				continue
-			}
-			if _, ok := snap.AllowedModels[realm+":"+mi.ID]; !ok {
-				continue
-			}
-			return realm, mi.ID, true
+	if realm == "global" && !h.cfg.GlobalEnabled {
+		return "", "", false
+	}
+	for _, mi := range h.cfg.Upstream.GenerationModels(realm) {
+		if mi.GenerationKind != "image" {
+			continue
 		}
+		if h.hiddenModel(realm, mi.ID) {
+			continue
+		}
+		if _, ok := snap.AllowedModels[realm+":"+mi.ID]; !ok {
+			continue
+		}
+		return realm, mi.ID, true
 	}
 	return "", "", false
 }
@@ -105,13 +108,17 @@ func (h *Handler) images(w http.ResponseWriter, r *http.Request, edit bool) {
 	}
 	prompt, _ := req["prompt"].(string)
 	if strings.TrimSpace(prompt) == "" {
+		defaultModel := defaultImageModel
+		if entryRealm(r) == "global" {
+			defaultModel = defaultImageModelGlobal
+		}
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request",
-			`prompt is required（例：{"model":"`+defaultImageModel+`","prompt":"一只猫"}）`)
+			`prompt is required（例：{"model":"`+defaultModel+`","prompt":"一只猫"}）`)
 		return
 	}
-	realm, bare, merr := h.imageModel(asString(req["model"]))
+	realm, bare, merr := h.imageModel(r.Context(), asString(req["model"]))
 	if merr != nil {
-		writeOpenAIError(w, http.StatusBadRequest, "model_unavailable", merr.Error())
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(merr, "model_unavailable"), merr.Error())
 		return
 	}
 	req["model"] = bare
@@ -217,17 +224,37 @@ func (h *Handler) images(w http.ResponseWriter, r *http.Request, edit bool) {
 // 第一个可用出图模型；白名单内无出图模型则维持默认名落入拒绝（不做隐式放行）。
 // models.hidden 同一份黑名单也管出图入口：列表里已经隐藏的模型不该还能直接调
 // （白名单兜底选出的模型也在此受检：白名单∩黑名单交集语义，隐藏的不例外）。
-func (h *Handler) imageModel(model string) (string, string, error) {
+func (h *Handler) imageModel(ctx context.Context, model string) (string, string, error) {
+	info := entryAuthFromContext(ctx)
+	entryR := info.Realm
+	if entryR == "" {
+		entryR = "cn"
+	}
 	named := strings.TrimSpace(model) != "" // 客户端是否显式点名了模型
 	if !named {
 		model = defaultImageModel
+		if entryR == "global" {
+			model = defaultImageModelGlobal
+		}
 	}
-	realm, bare := resolveModel(model)
+	res, err := h.resolveEntryModelByInfo(info, model)
+	if err != nil {
+		return "", "", err
+	}
+	realm, bare := res.Realm, res.Bare
+	if realm == entryR {
+		if msg, ok := h.checkModelInEntryRealm(realm, bare); !ok {
+			return "", "", codedEntryError("model_not_in_entry", msg)
+		}
+		if msg, ok := h.checkGenerationModelInEntryRealm(realm, bare); !ok {
+			return "", "", codedEntryError("model_not_in_entry", msg)
+		}
+	}
 	if !h.allowedModel(realm, bare) {
 		if named {
 			return "", "", errors.New("model is not in the gateway allowlist, try another model")
 		}
-		fr, fb, ok := h.firstAllowedGenerationImage()
+		fr, fb, ok := h.firstAllowedGenerationImage(entryR)
 		if !ok {
 			return "", "", errors.New("model is not in the gateway allowlist, try another model")
 		}
@@ -247,7 +274,7 @@ func (h *Handler) imageModel(model string) (string, string, error) {
 // 本身的统计对象，归 chatCompletions）。客户端断连后不再起新的出图尝试；已经发出去的
 // 那次不取消——上游多半照扣，取消只会让回执丢失、账本少记。
 func (h *Handler) imageGenerate(ctx context.Context, req map[string]any) ([]byte, error) {
-	realm, bare, err := h.imageModel(asString(req["model"]))
+	realm, bare, err := h.imageModel(ctx, asString(req["model"]))
 	if err != nil {
 		return nil, err
 	}

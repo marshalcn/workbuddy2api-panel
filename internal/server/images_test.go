@@ -63,7 +63,11 @@ func TestImagesGenerations(t *testing.T) {
 
 	post := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations", strings.NewReader(body)))
+		req := httptest.NewRequest("POST", "/v1/images/generations", strings.NewReader(body))
+		if strings.Contains(body, `"global:`) {
+			req.Header.Set("X-Realm", "global")
+		}
+		h.ServeHTTP(rec, req)
 		return rec
 	}
 
@@ -134,8 +138,10 @@ func TestImagesGenerationsNoAccountForRealm(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: f.client()})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"global:gpt-image-2.5-sunburst","prompt":"a cat"}`)))
+	req := httptest.NewRequest("POST", "/v1/images/generations",
+		strings.NewReader(`{"model":"global:gpt-image-2.5-sunburst","prompt":"a cat"}`))
+	req.Header.Set("X-Realm", "global")
+	h.ServeHTTP(rec, req)
 	if rec.Code != 503 {
 		t.Fatalf("code=%d want 503", rec.Code)
 	}
@@ -232,6 +238,9 @@ func TestImagesChargeRecordedPerTier(t *testing.T) {
 			h := NewHandler(Config{Pool: imagePool(), Upstream: up})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest("POST", "/v1/images/generations", strings.NewReader(c.body))
+			if strings.Contains(c.body, `"global:`) {
+				req.Header.Set("X-Realm", "global")
+			}
 			h.ServeHTTP(rec, req)
 			if rec.Code != 200 {
 				t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
@@ -406,8 +415,12 @@ func TestImagesFailFastOnAccountIndependentErrors(t *testing.T) {
 			f := &imageFake{status: http.StatusBadRequest, body: c.body}
 			h := NewHandler(Config{Pool: testPoolWith(c.accts...), Upstream: f.client()})
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/images/generations",
-				strings.NewReader(`{"model":"`+c.model+`","prompt":"a cat"}`)))
+			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations",
+				strings.NewReader(`{"model":"`+c.model+`","prompt":"a cat"}`))
+			if strings.HasPrefix(c.model, "global:") {
+				req.Header.Set("X-Realm", "global")
+			}
+			h.ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("code=%d body=%s (want 400 透传)", rec.Code, rec.Body)

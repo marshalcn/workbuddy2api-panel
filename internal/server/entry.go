@@ -55,8 +55,15 @@ func withEntryAuth(r *http.Request, info entryAuthInfo) *http.Request {
 }
 
 func entryAuthFrom(r *http.Request) entryAuthInfo {
-	if info, ok := r.Context().Value(entryAuthKey{}).(entryAuthInfo); ok {
-		return info
+	return entryAuthFromContext(r.Context())
+}
+
+// entryAuthFromContext 从 context 取入口身份（imageGenerate 这类只拿 ctx 的复用链路）。
+func entryAuthFromContext(ctx context.Context) entryAuthInfo {
+	if ctx != nil {
+		if info, ok := ctx.Value(entryAuthKey{}).(entryAuthInfo); ok {
+			return info
+		}
 	}
 	return entryAuthInfo{}
 }
@@ -154,6 +161,34 @@ func entryExplicitSource(src entry.Source) bool {
 	return src == entry.SourcePath || src == entry.SourceKeyBinding || src == entry.SourceExplicit
 }
 
+// entryCodedError 携带协议错误码的入口/媒体错误。
+type entryCodedError struct {
+	code string
+	msg  string
+}
+
+func (e *entryCodedError) Error() string { return e.msg }
+
+func codedEntryError(code, msg string) error { return &entryCodedError{code: code, msg: msg} }
+
+// entryErrorCodeOr 优先取包装的入口错误码，否则回落调用方给的业务码。
+func entryErrorCodeOr(err error, fallback string) string {
+	var ce *entryCodedError
+	if errors.As(err, &ce) && ce.code != "" {
+		return ce.code
+	}
+	switch {
+	case errors.Is(err, entry.ErrEntryConflict):
+		return "entry_conflict"
+	case errors.Is(err, entry.ErrInvalidRealm):
+		return "invalid_realm"
+	case errors.Is(err, entry.ErrRealmMismatch):
+		return "realm_mismatch"
+	default:
+		return fallback
+	}
+}
+
 // entryErrorCode 把纯逻辑层错误映射到协议错误码。
 func entryErrorCode(err error) string {
 	switch {
@@ -207,17 +242,53 @@ func writeEntryError(w http.ResponseWriter, err error, anthropic bool) {
 
 // resolveEntryModel 解析请求模型名：入口域决定默认域，旧前缀按兼容开关处理。
 func (h *Handler) resolveEntryModel(r *http.Request, rawModel string) (entry.ModelResolution, error) {
-	info := entryAuthFrom(r)
+	return h.resolveEntryModelByInfo(entryAuthFrom(r), rawModel)
+}
+
+func (h *Handler) resolveEntryModelByInfo(info entryAuthInfo, rawModel string) (entry.ModelResolution, error) {
 	snap := h.loadLive()
+	entryRealmValue := info.Realm
+	if entryRealmValue == "" {
+		entryRealmValue = entry.RealmCN
+	}
 	allowCross := snap.LegacyModelPrefix && !entryExplicitSource(info.Source)
-	res, err := entry.ResolveModelName(entryRealm(r), rawModel, allowCross)
+	res, err := entry.ResolveModelName(entryRealmValue, rawModel, allowCross)
 	if err != nil {
 		return res, err
 	}
 	if res.LegacyReroute {
-		log.Printf("WARN: [server] legacy model prefix cross-realm reroute: model=%q entry_realm=%s target_realm=%s (legacy_model_prefix=true)", rawModel, entryRealm(r), res.Realm)
+		log.Printf("WARN: [server] legacy model prefix cross-realm reroute: model=%q entry_realm=%s target_realm=%s (legacy_model_prefix=true)", rawModel, entryRealmValue, res.Realm)
 	}
 	return res, nil
+}
+
+// checkGenerationModelInEntryRealm 已知本域生成模型目录时，若模型不在本域却在另一域
+// 存在则返回 model_not_in_entry；目录未知时放行给上游判（不猜）。
+func (h *Handler) checkGenerationModelInEntryRealm(realm, bare string) (string, bool) {
+	if h.cfg.Upstream == nil {
+		return "", true
+	}
+	own := h.cfg.Upstream.GenerationModels(realm)
+	if len(own) == 0 {
+		return "", true
+	}
+	for _, mi := range own {
+		if mi.ID == bare {
+			return "", true
+		}
+	}
+	otherRealm := entry.RealmGlobal
+	otherPath := "intl"
+	if realm == entry.RealmGlobal {
+		otherRealm = entry.RealmCN
+		otherPath = "cn"
+	}
+	for _, mi := range h.cfg.Upstream.GenerationModels(otherRealm) {
+		if mi.ID == bare {
+			return "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or /" + otherPath + "/v1/... path instead", false
+		}
+	}
+	return "", true
 }
 
 // realmKnownCatalog 只读两域模型目录缓存（不触发上游探测），用于判断模型是否
