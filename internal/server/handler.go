@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
-	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/logfmt"
+	"github.com/misakano7545/workbuddy2api-panel/internal/modelrules"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
 	"github.com/misakano7545/workbuddy2api-panel/internal/prompt"
 	"github.com/misakano7545/workbuddy2api-panel/internal/proxypool"
@@ -212,9 +212,9 @@ func (h *Handler) ipBlocked(r *http.Request) bool {
 }
 
 // modelAlias 查 aliases 映射（issue #30）：客户端名（剥 realm 前缀后的裸名，
-// 大小写不敏感）命中映射 → 返回真实模型名（原样，可再带 realm 前缀跨域指向）；
-// 未命中 → ("", false)。查找键与 livecfg.NormalizeModelAliases 的归一化口径配对：
-// realm+":"+小写裸名。
+// 大小写不敏感）命中映射 → 返回当前入口域内的裸目标模型名；
+// 未命中或老配置目标指向另一域 → ("", false)。查找键与
+// livecfg.NormalizeModelAliases 的归一化口径配对：realm+":"+小写裸名。
 func (h *Handler) modelAlias(realm, bare string) (string, bool) {
 	if bare == "" {
 		return "", false
@@ -222,18 +222,26 @@ func (h *Handler) modelAlias(realm, bare string) (string, bool) {
 	aliases := h.loadLive().ModelAliases
 	key := strings.ToLower(realm) + ":" + strings.ToLower(bare)
 	if target, ok := aliases[key]; ok {
-		return target, true
+		// 别名目标必须在当前入口域内；跨域目标（老配置）忽略改道效果。
+		if bareTarget, valid := modelrules.ParseTargetInRealm(realm, target); valid {
+			return bareTarget, true
+		}
+		return "", false
 	}
 	// 精确键没中再看通配键（`claude-*` 这类）。map 无序，命中多个时按模式更长优先、
-	// 同长取字典序，保证 `cn:claude-*` 稳定压过 `*`。
+	// 同长取字典序，保证 `cn:claude-*` 稳定压过 `*`。跨域目标跳过不参与竞争。
 	bestKey, bestTarget := "", ""
 	for pattern, target := range aliases {
 		if target == "" || !strings.ContainsAny(pattern, "*?") || !wildcardMatch(pattern, key) {
 			continue
 		}
+		bareTarget, valid := modelrules.ParseTargetInRealm(realm, target)
+		if !valid {
+			continue
+		}
 		if bestKey == "" || len(pattern) > len(bestKey) ||
 			(len(pattern) == len(bestKey) && pattern < bestKey) {
-			bestKey, bestTarget = pattern, target
+			bestKey, bestTarget = pattern, bareTarget
 		}
 	}
 	return bestTarget, bestKey != ""
@@ -810,7 +818,7 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 	}
 	realm, bareModel := modelRes.Realm, modelRes.Bare
 	if target, ok := h.modelAlias(realm, bareModel); ok && target != "" {
-		realm, bareModel = entry.ParseModelRef(target)
+		bareModel = target
 	}
 	modelAvailable, poolAvailable := h.cfg.Pool.CapacityForModel(bareModel, realm)
 	if h.hiddenModel(realm, bareModel) {
@@ -1487,20 +1495,20 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// bareFromClient 客户端原发名不带前缀：裸名的域路由/路由规则只对裸名请求生效。
 	bareFromClient := bareModel == peek.Model
 
-	// models.aliases 映射（issue #30）：客户端名命中映射 → 出站/选号/effort 全部
-	// 改用目标名，realm 也按目标重解析（别名值可带前缀跨域指向）。
+	// models.aliases 映射（issue #30）：客户端名命中当前域映射 → 出站/选号/effort
+	// 全部改用裸目标名；入口域不变（跨域目标在 modelAlias 里忽略）。
 	// 放在 hidden 检查**之前**：被映射到的目标仍受黑名单约束，别名不能绕过隐藏。
 	// 出站 body 同步重写顶层 model（prepareBody 的 normalizeModelName 只剥前缀，
 	// 不认识别名——名字必须在这里就换掉）。未命中 → body 一个字节不动（现状零回归）。
 	// modelEcho 非空 = 本请求走了映射，响应侧（SSE 帧 / 聚合体）把 model 覆写回
 	// 客户端原发名——严格校验「响应 model == 请求 model」的客户端不会当场报错。
-	// routeModel = 选号/粘性/账本使用的模型名（映射后为真实名，可带 realm 前缀）。
+	// routeModel = 选号/粘性/账本使用的模型名（映射后为真实裸名）。
 	modelEcho := ""
 	routeModel := peek.Model
-	// models.routes 模型路由（对齐上游 #20）：把客户端发的裸模型名按规则改到指定
-	// 域/模型。只吃裸名请求——客户端写了 cn:/global: 前缀就是点名，路由不介入
-	// （与 bare_realm 同一条不变量）；空 model 回落出的 "auto" 也不接管，否则没写
-	// model 的客户端会被规则改到别的模型上。
+	// models.routes 模型路由（对齐上游 #20）：把客户端发的裸模型名按**当前入口域**
+	// 的规则改到同域目标模型（跨域规则在运行期忽略，入口域始终权威）。
+	// 只吃裸名请求；空 model 回落出的 "auto" 也不接管，否则没写 model 的客户端
+	// 会被规则改到别的模型上。
 	//
 	// 放在 aliases 之前、命中后整段跳过别名：两套映射同时生效时「先改名还是先改道」
 	// 在 map 无序 + 通配下无法自解释，运维看到的规则和实际出站会对不上。
@@ -1508,14 +1516,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 全部走新名字；白/黑名单检查在下方，检查对象也是新名字（绕过不了）。
 	routed := false
 	if bareFromClient && bareModel != "auto" {
-		if target, ok := h.routeModelTarget(bareModel); ok && target != "" {
+		if target, ok := h.routeModelTarget(realm, bareModel); ok && target != "" {
 			var obj map[string]any
 			if json.Unmarshal(body, &obj) == nil {
 				if cur, isStr := obj["model"].(string); isStr && cur == peek.Model {
 					obj["model"] = target
 					if nb, merr := json.Marshal(obj); merr == nil {
 						body = nb
-						realm, bareModel = entry.ParseModelRef(target)
+						bareModel = target
 						routeModel = target
 						routed = true
 						log.Printf("INFO: [server] model route applied: %s -> %s", peek.Model, target)
@@ -1532,7 +1540,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					obj["model"] = aliasTarget
 					if nb, merr := json.Marshal(obj); merr == nil {
 						body = nb
-						realm, bareModel = entry.ParseModelRef(aliasTarget)
+						bareModel = aliasTarget
 						modelEcho = peek.Model
 						routeModel = aliasTarget
 						log.Printf("INFO: [server] model alias applied: %s -> %s", peek.Model, aliasTarget)
@@ -1639,7 +1647,16 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if to == "" {
 			to = m[curModel]
 		}
-		if to == "" || to == curModel || tried[to] || !h.allowedModel(realm, to) || h.hiddenModel(realm, to) {
+		if to == "" {
+			return ""
+		}
+		// 降级目标必须留在当前入口域：跨域旧前缀忽略，不把请求改到另一域。
+		bareTo, ok := modelrules.ParseTargetInRealm(realm, to)
+		if !ok {
+			return ""
+		}
+		to = bareTo
+		if to == curModel || tried[to] || !h.allowedModel(realm, to) || h.hiddenModel(realm, to) {
 			return ""
 		}
 		return to

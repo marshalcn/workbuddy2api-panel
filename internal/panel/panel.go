@@ -436,6 +436,8 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("GET /panel/api/agent_config", p.agentConfig)
 	p.mux.HandleFunc("POST /panel/api/model_hidden", p.setModelHidden)
 	p.mux.HandleFunc("POST /panel/api/model_effort", p.setModelEffort)
+	p.mux.HandleFunc("GET /panel/api/model_rules_config", p.getModelRulesConfig)
+	p.mux.HandleFunc("POST /panel/api/model_rules_config", p.saveModelRulesConfig)
 	p.mux.HandleFunc("GET /panel/api/update", p.updateStatus)
 	p.mux.HandleFunc("POST /panel/api/update/check", p.checkUpdate)
 	p.mux.HandleFunc("POST /panel/api/update/install", p.installUpdate)

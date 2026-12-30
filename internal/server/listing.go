@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/misakano7545/workbuddy2api-panel/internal/modelrules"
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
@@ -141,6 +142,9 @@ func anthropicModelList(entries []map[string]any, aliases map[string]string, rea
 		bare, ok := strings.CutPrefix(key, prefix)
 		if !ok || bare == "" {
 			continue // 另一域的别名不在此入口暴露
+		}
+		if _, valid := modelrules.ParseTargetInRealm(realm, aliases[key]); !valid {
+			continue // 跨域旧别名被忽略，不对外暴露
 		}
 		add(bare, bare)
 	}

@@ -2964,7 +2964,7 @@ const CFG_MAP = {
  *
  * update_proxy / update_mirror 也是覆盖型（后端空串 = 直连/不设代理，issue #399）。
  */
-const CLEARABLE_CFG = new Set(['user_agent', 'prompt_file', 'cn_chat_base', 'cn_billing_base', 'global_chat_base', 'global_billing_base', 'models_bare_realm', 'client_platform', 'update_proxy', 'update_mirror', 'device_token_file', 'device_token_sdk_dir', 'device_token_node']);
+const CLEARABLE_CFG = new Set(['user_agent', 'prompt_file', 'cn_chat_base', 'cn_billing_base', 'global_chat_base', 'global_billing_base', 'client_platform', 'update_proxy', 'update_mirror', 'device_token_file', 'device_token_sdk_dir', 'device_token_node']);
 
 function dig(obj, path) { return path.reduce((o, k) => (o == null ? undefined : o[k]), obj); }
 function put(obj, path, val) {
@@ -2992,6 +2992,12 @@ async function loadConfig() {
       else if (v && typeof v === 'object') el.value = Object.entries(v).map(([k, x]) => k + '=' + x).join('\n');
       else el.value = v == null ? '' : v;
     }
+    // models.bare_realm 已废弃：只读展示原值，不随保存下发（后端 merge 保留原值不丢）。
+    const bareEl = f.elements['models_bare_realm'];
+    if (bareEl) {
+      bareEl.disabled = true;
+      bareEl.title = 'models.bare_realm 已废弃：入口域由路径/入口密钥/显式声明决定，原值仅保留不再参与路由。';
+    }
     markDurationFields(); // 回填后重置校验态（清掉残留红框；现值来自后端必然合法）
     // 思考档位策略是「三选一单选组」（客户端优先 / 网关优先·只档位 / 网关优先·档位+开关），
     // 由两个既有配置键（client_priority + override_scope）推导，格式不变、手改配置仍生效。
@@ -3002,7 +3008,11 @@ async function loadConfig() {
     } catch (e) { /* DOM 桩没有 NodeList 迭代器 */ }
     $('cfgKey').disabled = !!d.api_key_env_managed;
     $('cfgKey').title = d.api_key_env_managed ? '访问密钥由启动环境变量设置，请在部署配置中修改。' : '';
-    $('cfgNote').textContent = managed.length ? '由启动环境管理：' + managed.join('、') : '';
+    const cfgNotes = [];
+    if (managed.length) cfgNotes.push('由启动环境管理：' + managed.join('、'));
+    if ((d.deprecated_fields || []).length) cfgNotes.push('已废弃字段（保留原值不再参与路由）：' + d.deprecated_fields.join('、'));
+    if ((d.model_rule_warnings || []).length) cfgNotes.push(d.model_rule_warnings.join('；'));
+    $('cfgNote').textContent = cfgNotes.join('；');
     refreshEffortDowngradeNote(); // 回填后按当前值算一次降级提示
     loadCacheStats(); // 配置页顺带刷新模型缓存时间统计（失败不影响配置回填）
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
@@ -3105,6 +3115,8 @@ function thinkingModeOf(t) {
 function collectConfig() {
   const f = $('cfgForm'), out = {};
   for (const [name, path] of Object.entries(CFG_MAP)) {
+    // models.bare_realm 已废弃：表单只读展示，不下发（避免旧值被空串/未知选项覆盖）。
+    if (name === 'models_bare_realm') continue;
     const el = f.elements[name];
     if (!el) continue;
     let v;

@@ -2592,15 +2592,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                 <input name="models_allowed" placeholder="glm-5.2, global:gpt-5.4">
                 <span class="hint">逗号/空白分隔；空 = 不启用（默认全部放行）；非空时仅白名单内模型可列出与被调用，裸名两域、cn: / global: 只在该域；清空即关闭白名单，保存即热生效</span></label>
               <label class="fld"><span class="lb">模型映射</span>
-                <input name="models_aliases" placeholder="claude-opus-4=glm-5.2, gpt-5=global:gpt-5.4">
-                <span class="hint">逗号分隔的「客户端名=真实模型名」；真实名可带 cn:/global: 前缀跨域指向；响应回显客户端原发名；目标仍受黑名单约束，保存即热生效</span></label>
-              <label class="fld"><span class="lb">裸名域偏好</span>
+                <input name="models_aliases" placeholder="claude-opus-4=glm-5.2, gpt-5=gpt-5.4">
+                <span class="hint">逗号分隔的「客户端名=真实模型名」；目标必须在当前入口域内（裸名或同域 cn:/global: 前缀，跨域保存会被拒绝）；响应回显客户端原发名；目标仍受黑名单约束，保存即热生效</span></label>
+              <label class="fld"><span class="lb">裸名域偏好（已废弃）</span>
                 <select name="models_bare_realm">
                   <option value="">固定 cn（默认，现状）</option>
                   <option value="global">global 优先，不可用回 cn</option>
                   <option value="auto">auto — 两域按可接号数取多</option>
                 </select>
-                <span class="hint">不带 cn:/global: 前缀的请求走哪个域（issue #320）；只对对话主路径生效，目录里没有该模型的域不会被选中，保存即热生效</span></label>
+                <span class="hint">已废弃：入口域由路径前缀（/cn、/intl）、入口密钥绑定与 X-Realm 决定；此原值仅保留不丢，不再影响路由。请改用入口密钥/路径路由</span></label>
             </div>
             <div class="switch"><span class="lb">用量报表归并模型别名</span>
               <input type="checkbox" name="models_merge_aliases_in_usage"></div>

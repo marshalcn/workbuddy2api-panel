@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
+	"github.com/misakano7545/workbuddy2api-panel/internal/modelrules"
 )
 
 // Snapshot 一次读取的不可变配置视图。
@@ -58,7 +59,8 @@ type Snapshot struct {
 	// AllowlistEnabled 白名单是否启用（归一化结果非空即启用）；false = 全部放行。
 	AllowlistEnabled bool
 	ModelAliases     map[string]string // 客户端名 → 真实模型名（键已归一化小写；"cn:x"/"global:x" 前缀键只在该域生效，裸名键两域都生效）；nil = 不映射。issue #30
-	// BareRealm 裸名域偏好（config models.bare_realm，issue #320）："" / "cn" =
+	// BareRealm 裸名域偏好（config models.bare_realm，issue #320）：已废弃，仅保留
+	// 原值不丢，不参与路由（入口域是唯一权威）。"" / "cn" =
 	// 裸名固定走 cn（现状）；"global" = global 有号且有这个模型才走 global，否则回 cn；
 	// "auto" = 两域目录都已知时按可接号数取多、平手回 cn。目录未知一律退回 cn。
 	BareRealm string
@@ -125,14 +127,10 @@ type SessionTuning struct {
 }
 
 // ModelRoute 一条模型路由：客户端发的裸模型名匹配 Match（只认 * / ? 通配，大小写
-// 不敏感）时改用 Target。Target 可带 cn: / global: 前缀锁定域，不带则只换名。
-// OverrideCatalog 为 true 时，即使目标域目录里已有同名裸模型也强制改写（把裸名
-// 钉到指定渠道）；false 时只在目录里没有这个名字时才生效（兜底规则不劫持既有模型）。
-type ModelRoute struct {
-	Match           string `json:"match"`
-	Target          string `json:"target"`
-	OverrideCatalog bool   `json:"override_catalog,omitempty"`
-}
+// 不敏感）时改用 Target。Realm 为空表示共享规则（手工配置兼容，两域生效）；
+// Realm=cn/global 表示只在对应入口域生效。Target 必须是同域裸名（或同域旧前缀），
+// 不得把请求改到另一域。结构定义见 modelrules.Route，配置层/运行期/面板共用。
+type ModelRoute = modelrules.Route
 
 // IPBlacklist 归一化后的入站 IP 黑名单。
 //
@@ -190,7 +188,7 @@ func (b IPBlacklist) Blocks(addr string) bool {
 //   - 键带合法 realm 前缀（"cn:"/"global:"）→ 键存 "cn:x" 全量形式，只在该域生效；
 //     裸名 → 同时登记 "cn:x" 与 "global:x"，两域都生效（与 NormalizeHiddenModels 同口径）。
 //   - 值原样保留（含值里的 realm 前缀——映射完再走一遍 resolveModel，
-//     所以别名可以跨域指向："my-glm" → "global:glm-5.2" 合法）。
+//     跨域目标在运行期被忽略，保存时校验拒绝；解析保留原值仅用于给出迁移告警）。
 //   - 无 "="、空键、空值、键==值（大小写不敏感）→ 丢弃（自我映射还可能成环）。
 //   - 同一键后写条目覆盖先写条目（配置里重复定义以最后一条为准，与 map 字面量一致）。
 func NormalizeModelAliases(in []string) map[string]string {

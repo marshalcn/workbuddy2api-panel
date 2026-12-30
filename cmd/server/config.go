@@ -22,6 +22,7 @@ import (
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
+	"github.com/misakano7545/workbuddy2api-panel/internal/modelrules"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
 	"github.com/misakano7545/workbuddy2api-panel/internal/prompt"
 	"github.com/misakano7545/workbuddy2api-panel/internal/safefile"
@@ -532,29 +533,27 @@ type Config struct {
 		Allowed []string `json:"allowed"`
 		// Aliases 模型映射表（issue #30）："客户端名=真实模型名" 条目数组，与 Hidden
 		// 同存储形态（数组整体覆盖，面板删条目无需重启）。键：裸名=两域生效，
-		// "cn:x"/"global:x"=只在该域生效；键大小写不敏感。值可带 realm 前缀实现跨域
-		// 指向（"my-glm": "global:glm-5.2"）。生效点：chat 请求解析 realm/裸名之后、
-		// 隐藏检查/选号/出站 body 之前整体替换；被映射到的目标仍受 Hidden 约束
-		// （别名不能绕过黑名单）。响应/日志/账本按实际生效模型名口径。
+		// "cn:x"/"global:x"=只在该域生效；键大小写不敏感。目标必须留在当前入口域：
+		// 裸名或同域前缀；老配置里的跨域目标（"my-glm=global:glm-5.2"）加载时保留
+		// 原值并 WARN、运行期忽略改道，保存时拒绝直到修正。生效点：chat 请求解析
+		// 入口域/裸名之后、隐藏检查/选号/出站 body 之前整体替换；被映射到的目标仍
+		// 受 Hidden 约束（别名不能绕过黑名单）。响应/日志/账本按实际生效模型名口径。
 		// 面板保存后经 livecfg 热生效，无需重启。
 		Aliases []string `json:"aliases"`
-		// BareRealm 裸名域偏好（issue #320）："" / "cn" = 裸名固定走 cn 域（现状，
-		// 默认值零变化）；"global" = global 有健康号**且**该域目录里确有这个模型
-		// 才走 global，否则回 cn；"auto" = 两域目录都已知时按「可接号数」取多，
-		// 平手回 cn。目录未知（未探测/探测失败）的域不参与选择，一律退回 cn——
-		// 宁可回到现状，也不把裸名打到没有这个模型的域上（上游回请求级 4xx，
-		// 换号也没用）。只作用于 chat 主路径（/v1/chat/completions、/v1/messages、
-		// /v1/responses 三协议共用同一入口）；显式 cn: / global: 前缀与别名目标
-		// 永远不被改写。面板保存后经 livecfg 热生效，无需重启。
+		// BareRealm 已废弃（issue #320 旧字段）：仍按 "" / cn / global / auto 校验并
+		// 保留原值（解析/保存不丢），但不再参与路由——入口域由路径前缀、入口密钥
+		// 绑定、显式声明与 gateway.default_realm 唯一决定。加载/面板配置接口会给出
+		// 迁移提示。面板保存后经 livecfg 热生效，无需重启。
 		BareRealm string `json:"bare_realm"`
 		// Routes 模型路由表（对齐上游 #20）：数组顺序即优先级，首条命中生效。
+		// realm 为空 = 共享规则（两域都生效），"cn"/"global" = 只在该域生效；
 		// match 对客户端原发裸名做 * / ? 通配（大小写不敏感），不能带域前缀；
-		// target 可带 cn: / global: 锁定域（不带 = 只换名、域按现状）；target 不允许
-		// 通配。override_catalog=true 时目录已有同名裸模型也强制改写（把裸名钉到
-		// 指定渠道），缺省只在目录里没有该名字时生效。只作用于裸名请求：客户端写
-		// 了 cn: / global: 前缀就是点名，路由不介入；空 model 回落出的 "auto" 也
-		// 不接管。命中后 models.aliases 不再参与。面板保存后经 livecfg 热生效。
-		// 缺省为空（不路由，行为零变化）。
+		// target 必须是当前域裸名或同域前缀（不允许通配，不允许跨域；老配置跨域
+		// 目标加载保留原值并 WARN、运行期忽略，保存时拒绝直到修正）。
+		// override_catalog=true 时目录已有同名裸模型也强制改写（把裸名钉到指定
+		// 渠道），缺省只在目录里没有该名字时生效。只作用于裸名请求：空 model
+		// 回落出的 "auto" 不接管；命中后 models.aliases 不再参与。面板保存后经
+		// livecfg 热生效。缺省为空（不路由，行为零变化）。
 		Routes []livecfg.ModelRoute `json:"routes"`
 		// MergeAliasesInUsage 统计层模型别名归并（默认 false）：开启后用量报表
 		// （按模型聚合 / 模型窗口额度）把 aliases 里的客户端名并到它指向的真实模型，
@@ -1257,6 +1256,11 @@ func Load(path string) (*Config, error) {
 	if err := validateGatewayAuth(c); err != nil {
 		return nil, err
 	}
+	// 模型规则迁移提示：老配置里的跨域别名/路由与已废弃的 bare_realm 不阻止加载，
+	// 运行期忽略跨域改道；用户保存时必须修正（见 saveConfig 的 ValidateScopes）。
+	for _, w := range modelrules.Warnings(c.Models.Aliases, c.Models.Routes, c.Models.BareRealm) {
+		log.Printf("WARN: [config] %s", w)
+	}
 	return c, nil
 }
 
@@ -1733,18 +1737,29 @@ func (c *Config) normalizeModelRoutes() error {
 	for i := range c.Models.Routes {
 		rt := &c.Models.Routes[i]
 		rt.Match, rt.Target = strings.TrimSpace(rt.Match), strings.TrimSpace(rt.Target)
+		rt.Realm = strings.TrimSpace(rt.Realm)
+		if rt.Realm != "" {
+			r, err := entry.CanonicalRealm(rt.Realm)
+			if err != nil {
+				return fmt.Errorf("models.routes[%d]: realm %q 不是合法域（cn / global / intl）", i, rt.Realm)
+			}
+			rt.Realm = r
+		}
 		if rt.Match == "" || rt.Target == "" {
 			return fmt.Errorf("models.routes[%d]: match 和 target 都不能为空", i)
 		}
 		if strings.ContainsAny(rt.Target, "*?") {
 			return fmt.Errorf("models.routes[%d]: target %q 不能带通配", i, rt.Target)
 		}
-		if prefix, _, cut := strings.Cut(rt.Match, ":"); cut && (prefix == "cn" || prefix == "global") {
-			return fmt.Errorf("models.routes[%d]: match %q 不能带域前缀，锁渠道请写在 target 上", i, rt.Match)
+		if prefix, _, cut := strings.Cut(rt.Match, ":"); cut {
+			if _, ok := entry.NormalizeRealm(prefix); ok {
+				return fmt.Errorf("models.routes[%d]: match %q 不能带域前缀，域作用域请写在 realm 字段", i, rt.Match)
+			}
 		}
-		if prefix, bare, cut := strings.Cut(rt.Target, ":"); cut {
-			if prefix != "cn" && prefix != "global" {
-				return fmt.Errorf("models.routes[%d]: target %q 的前缀只能是 cn: 或 global:", i, rt.Target)
+		if strings.Contains(rt.Target, ":") {
+			_, bare, has := entry.SplitModelPrefix(rt.Target)
+			if !has {
+				return fmt.Errorf("models.routes[%d]: target %q 的前缀只能是 cn: / global: / intl:", i, rt.Target)
 			}
 			if strings.TrimSpace(bare) == "" {
 				return fmt.Errorf("models.routes[%d]: target %q 缺少模型名", i, rt.Target)

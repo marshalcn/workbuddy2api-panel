@@ -1155,6 +1155,15 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 			}
 		}
 	}
+	// thinking.model_defaults 与 session_sticky.model_ttl 同口径：面板按当前域提交完整的
+	// 「模型→值」映射，必须先清掉磁盘旧映射再合并，否则删除当前域条目会被深合并保留。
+	if incomingTh, ok := incoming["thinking"].(map[string]any); ok {
+		if _, has := incomingTh["model_defaults"]; has {
+			if curTh, ok := cur["thinking"].(map[string]any); ok {
+				delete(curTh, "model_defaults")
+			}
+		}
+	}
 	merged := mergeConfigMaps(cur, incoming)
 
 	// 2) 校验（与启动同一套 Default+normalize），失败直接返回、不落盘。
@@ -1171,6 +1180,10 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	// 面板也能把 listen 改成非回环 / 把 api_key 清空 / 配置入口密钥却没有管理密钥：
 	// 保存时就挡住（issue #458 + 入口密钥权限分层）。
 	if err := validateGatewayAuth(newCfg); err != nil {
+		return nil, err
+	}
+	// 保存时强制要求修正老配置里的跨域别名/路由（Q6）；加载时只 WARN 并忽略。
+	if err := ValidateModelRuleScopes(newCfg); err != nil {
 		return nil, err
 	}
 

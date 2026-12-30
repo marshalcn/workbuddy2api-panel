@@ -81,12 +81,12 @@ func TestSetModelEffortAcceptsOff(t *testing.T) {
 	}
 }
 
-// TestSetModelEffortRejectsInvalid 非法输入一律 400 且不落盘：id 必须带域前缀，
-// effort 只能是合法档位或 off。
+// TestSetModelEffortRejectsInvalid 非法输入一律 400 且不落盘：域声明必须合法且
+// 不与 id 前缀冲突，effort 只能是合法档位或 off。
 func TestSetModelEffortRejectsInvalid(t *testing.T) {
 	cases := []struct{ name, body string }{
-		{"无域前缀", `{"id":"glm-5.2","effort":"max"}`},
-		{"未知域", `{"id":"eu:glm-5.2","effort":"max"}`},
+		{"未知域", `{"id":"glm-5.2","realm":"eu","effort":"max"}`},
+		{"域声明冲突", `{"id":"global:glm-5.2","realm":"cn","effort":"max"}`},
 		{"空模型名", `{"id":"cn:","effort":"max"}`},
 		{"乱填档位", `{"id":"cn:glm-5.2","effort":"ultra"}`},
 		{"空档位", `{"id":"cn:glm-5.2","effort":""}`},

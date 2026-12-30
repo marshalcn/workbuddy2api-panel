@@ -128,8 +128,8 @@ func TestModelAliasLookup(t *testing.T) {
 	if _, ok := h.modelAlias("global", "opus"); ok {
 		t.Error("cn: 前缀键不应在 global 域命中")
 	}
-	if got, ok := h.modelAlias("cn", "opus"); !ok || got != "global:gpt-5.4" {
-		t.Errorf("跨域指向值应原样返回: %q ok=%v", got, ok)
+	if _, ok := h.modelAlias("cn", "opus"); ok {
+		t.Error("跨域指向的老别名应被忽略，不得把 cn 请求改到 global")
 	}
 	if _, ok := h.modelAlias("cn", ""); ok {
 		t.Error("空模型名不应命中")
@@ -160,9 +160,9 @@ func TestModelAliasWildcard(t *testing.T) {
 	if got, ok := h.modelAlias("cn", "claude-sonnet-4-6"); !ok || got != "glm-5.2" {
 		t.Errorf("通配未命中: %q ok=%v", got, ok)
 	}
-	// 精确键优先于通配
-	if got, ok := h.modelAlias("cn", "claude-sonnet-4-5"); !ok || got != "global:kimi-k2.7" {
-		t.Errorf("精确键应压过通配: %q ok=%v", got, ok)
+	// 精确键指向另一域（claude-sonnet-4-5=global:...）时应忽略且不落入通配
+	if _, ok := h.modelAlias("cn", "claude-sonnet-4-5"); ok {
+		t.Error("跨域精确键应被忽略")
 	}
 	// ? 匹配单字节
 	if got, ok := h.modelAlias("global", "gpt-5"); !ok || got != "glm-5.3-flash" {

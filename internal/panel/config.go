@@ -23,12 +23,18 @@ func (p *Panel) getConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "load config: "+err.Error())
 		return
 	}
+	warnings := configWarningsFromAny(cfg)
+	if warnings == nil {
+		warnings = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                         true,
 		"path":                       p.cfg.ConfigPath,
 		"config":                     cfg,
 		"api_key_env_managed":        os.Getenv("WB2A_API_KEY") != "",
 		"environment_managed_fields": configManagedFields(cfg),
+		"model_rule_warnings":        warnings,
+		"deprecated_fields":          deprecatedFieldsFromAny(cfg),
 	})
 }
 
