@@ -37,6 +37,13 @@ func (h *Handler) withAnthropicAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeEntryError(w, err, true)
 			return
 		}
+		if isEntryKeyMeteredPath(r2) {
+			release, ok := h.admitEntryKeyRequest(w, r2)
+			if !ok {
+				return
+			}
+			defer release()
+		}
 		next(w, r2)
 	}
 }
@@ -73,6 +80,13 @@ func (h *Handler) withDualAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeEntryError(w, err, wantsAnthropicAuthError(r))
 			return
 		}
+		if isEntryKeyMeteredPath(r2) {
+			release, ok := h.admitEntryKeyRequest(w, r2)
+			if !ok {
+				return
+			}
+			defer release()
+		}
 		next(w, r2)
 	}
 }
@@ -86,6 +100,12 @@ func (h *Handler) messages(w http.ResponseWriter, r *http.Request) {
 	chat, srv, err := messagesToChat(body)
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+	// 入口密钥模型白名单先于托管工具探测/检索：被拒模型不能先触达上游。
+	if !h.entryKeyAllowsChatModel(r, chatBodyModel(chat)) {
+		writeEntryKeyLimitError(w, r, http.StatusForbidden, "key_restricted",
+			"this entry API key is not allowed to use the requested model")
 		return
 	}
 	// 客户端声明了 web_search 服务端工具 → 网关侧执行（探测→检索→结果注入）；
@@ -121,6 +141,11 @@ func (h *Handler) countTokens(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON: "+err.Error())
 		return
+	}
+	if model, _ := obj["model"].(string); strings.TrimSpace(model) != "" {
+		if !h.checkEntryKeyModelAccess(w, r, model) {
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": estimateTokens(obj)})
 }
@@ -829,15 +854,18 @@ func anthropicErrType(status int) string {
 
 func anthropicErrorBody(status int, obj map[string]any) []byte {
 	msg := "upstream error"
+	code := ""
 	if e, ok := obj["error"].(map[string]any); ok {
 		if m := asString(e["message"]); m != "" {
 			msg = m
 		}
+		code = asString(e["code"])
 	}
-	raw, _ := json.Marshal(map[string]any{
-		"type":  "error",
-		"error": map[string]any{"type": anthropicErrType(status), "message": msg},
-	})
+	inner := map[string]any{"type": anthropicErrType(status), "message": msg}
+	if code != "" {
+		inner["code"] = code // 保留网关错误码（key_restricted / key_daily_limit 等）
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "error", "error": inner})
 	return raw
 }
 

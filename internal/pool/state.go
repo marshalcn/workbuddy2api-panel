@@ -583,8 +583,17 @@ func (p *Pool) CapacityForModel(model, realm string) (modelAvailable, poolAvaila
 // 这是粘性能"换得动"的关键：绑定只记 uid，若只按账号级 healthy 校验，
 // 被模型级限额的号（账号整体仍健康）会被持续选中直到轮换次数耗尽。
 func (p *Pool) PickByUIDForModel(uid, model string) *auth.Auth {
+	return p.PickByUIDForModelAllowed(uid, model, nil)
+}
+
+// PickByUIDForModelAllowed 同 PickByUIDForModel，但 uid 不在入口密钥账号白名单
+// （allowed 非 nil）时直接返回 nil，让调用方回落普通轮换。
+func (p *Pool) PickByUIDForModelAllowed(uid, model string, allowed map[string]struct{}) *auth.Auth {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !uidAllowed(allowed, uid) {
+		return nil
+	}
 	e, ok := p.byUID[uid]
 	if !ok {
 		return nil

@@ -330,6 +330,8 @@ type Handler struct {
 	threeDLedger *threeDTaskStore
 	threeDProbe  taskProber
 	budget       *dailyBudget
+	// entryLimits 入口密钥运行期计数（并发在途 + 当日 credit），见 entry_limits.go。
+	entryLimits entryKeyTracker
 	// respStore Responses 有状态档案（store=true / previous_response_id / 子资源
 	// GET,DELETE,cancel,input_items）。进程内 TTL 表，重启即丢、不跨副本，语义见
 	// responses.go 末尾 responses_store 段落。
@@ -595,6 +597,13 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		if err != nil {
 			writeEntryError(w, err, false)
 			return
+		}
+		if isEntryKeyMeteredPath(r2) {
+			release, ok := h.admitEntryKeyRequest(w, r2)
+			if !ok {
+				return
+			}
+			defer release()
 		}
 		next(w, r2)
 	}
@@ -1494,6 +1503,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	realm, bareModel := modelRes.Realm, modelRes.Bare
 	// bareFromClient 客户端原发名不带前缀：裸名的域路由/路由规则只对裸名请求生效。
 	bareFromClient := bareModel == peek.Model
+	// requestBare 保存别名/路由改写前的裸名：入口密钥模型白名单按「原名或目标名任一匹配」判定。
+	requestBare := bareModel
 
 	// models.aliases 映射（issue #30）：客户端名命中当前域映射 → 出站/选号/effort
 	// 全部改用裸目标名；入口域不变（跨域目标在 modelAlias 里忽略）。
@@ -1548,6 +1559,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	// 入口密钥模型白名单：别名/路由解析前后任一匹配即放行；不允许时 403 key_restricted，
+	// 早于目录/选号/上游调用（不扣费、不写冷却）。
+	if !h.checkEntryKeyModelAccess(w, r, requestBare, bareModel) {
+		return
 	}
 	// 入口域目录已知时：当前域没有、另一域有的裸名直接 400，避免打到错误域
 	// 或悄悄跨域重试（目录未知时不猜，维持既有行为）。
@@ -1624,7 +1640,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 而不是把用户硬送到一个不许用的模型上。
 		if tr := h.cfg.ModelLimits; tr != nil {
 			if to := tr.NextChainTarget(realm, bareModel, chainTried); to != "" && to != curModel &&
-				h.allowedModel(realm, to) && !h.hiddenModel(realm, to) {
+				h.allowedModel(realm, to) && !h.hiddenModel(realm, to) &&
+				h.entryKeyAllowsModels(r, to) {
 				return to
 			}
 		}
@@ -1656,7 +1673,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return ""
 		}
 		to = bareTo
-		if to == curModel || tried[to] || !h.allowedModel(realm, to) || h.hiddenModel(realm, to) {
+		if to == curModel || tried[to] || !h.allowedModel(realm, to) || h.hiddenModel(realm, to) ||
+			!h.entryKeyAllowsModels(r, to) {
 			return ""
 		}
 		return to
@@ -1702,6 +1720,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// routeModel：映射请求显示真实路由名（别名 INFO 行已记录 客户端名 -> 真实名，
 	// 两行合看即全链路；流水行与账本/上游口径一致，运维排查不用做心算翻译）。
 	st := newChatStat(time.Now(), routeModel, peek.Stream, h.budget)
+	h.bindEntryStat(st, r)
 	// 等上游首帧期间向客户端补 SSE 注释帧（见 upstream/headkeepalive.go）：大上下文 TTFB
 	// 可达 3~6 秒，而 StreamHint 首帧否决窗口内一个字节都不写，客户端会把它当
 	// 「连接僵死」自行放弃（线上实测四次零内容中断全落在 3.46~4.09s）。
@@ -1905,6 +1924,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if realm == "global" && stickyModel == bareModel {
 		stickyModel = "global:" + bareModel
 	}
+	entryAllowed := h.entryAllowedUIDs(r)
 	stickyUID := ""
 	// 到期积分优先清仓（硬路由，窗口含今日及未来 N-1 天）：
 	//   - bypass=true 且存在硬路由候选：所有请求（含已绑定会话）都绕过粘性；
@@ -1922,7 +1942,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// bypass=false + 硬路由存在：没有 binding 的新会话不在这里分配，留给 pickCost
 		// 第一层硬路由选锁定的目标；已有 binding 的旧会话照常解析/保留粘性。
 		if !hasExpiringFirst || h.cfg.Session.HasBindingForModel(bindKey, stickyModel) {
-			if uid, ok := h.cfg.Session.ResolveForModel(bindKey, stickyModel); ok {
+			if uid, ok := h.cfg.Session.ResolveForModelAllowed(bindKey, stickyModel, entryAllowed); ok {
 				stickyUID = uid
 			}
 		}
@@ -1955,7 +1975,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if hasExpiring && !h.cfg.Session.HasBindingForModel(bindKey, sm) {
 			return
 		}
-		if uid, ok := h.cfg.Session.ResolveForModel(bindKey, sm); ok {
+		if uid, ok := h.cfg.Session.ResolveForModelAllowed(bindKey, sm, entryAllowed); ok {
 			stickyUID = uid
 		}
 	}
@@ -2262,7 +2282,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if paramInvalidRetryUID != "" {
 			// 11133 偶发重试：钉死同号（不走 sticky / tried 路径）。该号若已不可用
 			// （冷却 / 在途占满 / 模型限额）→ PickByUIDForModel 返回 nil，下面照常回落常规选号。
-			acct = h.cfg.Pool.PickByUIDForModel(paramInvalidRetryUID, curModel)
+			acct = h.cfg.Pool.PickByUIDForModelAllowed(paramInvalidRetryUID, curModel, entryAllowed)
 			paramInvalidRetryUID = ""
 			if acct != nil && realm != "" && acct.Realm() != realm {
 				acct = nil
@@ -2276,7 +2296,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if quotaExcluded[stickyUID] {
 				unbindSticky()
 			} else {
-				acct = h.cfg.Pool.PickByUIDForModel(stickyUID, curModel)
+				acct = h.cfg.Pool.PickByUIDForModelAllowed(stickyUID, curModel, entryAllowed)
 			}
 			if !accountBudgetSpent && (acct == nil || (realm != "" && acct.Realm() != realm)) {
 				// 粘性号在当前模型不可用（冷却/占满/该模型被 6004 限额）或 realm 不符 → 解绑，
@@ -2301,7 +2321,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					pickSkip[uid] = true
 				}
 			}
-			acct = h.cfg.Pool.PickExcludingForRealm(pickSkip, curModel, realm)
+			acct = h.cfg.Pool.PickExcludingForRealmAllowed(pickSkip, curModel, realm, entryAllowed)
 		}
 		if acct != nil {
 			// 去重表跟着当前账号走：A 试过的降级目标不能挡住 B；同一账号内

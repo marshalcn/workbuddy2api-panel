@@ -179,11 +179,14 @@ func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "model_unavailable", "model is unavailable by gateway configuration, try another model")
 		return
 	}
+	if !h.checkEntryKeyModelAccess(w, r, model, bare) {
+		return
+	}
 
 	tried := map[string]bool{}
 	var lastErr error
 	for attempt := 0; attempt < embeddingsAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}

@@ -473,6 +473,9 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 				bare, mi.GenerationKind))
 		return
 	}
+	if !h.checkEntryKeyModelAccess(w, r, bare) {
+		return
+	}
 
 	syncWait, waitSet := h.videoWait(req)
 	body, err := videoUpstreamBody(req, bare)
@@ -489,6 +492,7 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 	// 记账与出图同一条管道：请求台账由 ServeHTTP 的 isChatEntry 接管，这里补
 	// 账号/模型/用量/扣费（扣费在出片完成时补记，提交本身不扣钱）。
 	st := &chatStat{start: start, model: bare, mode: "video", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id
@@ -503,7 +507,7 @@ func (h *Handler) videos(w http.ResponseWriter, r *http.Request) {
 	tried := map[string]bool{}
 	var lastErr error
 	for attempt := 0; attempt < videoAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealmCost(tried, bare, realm, videoCostEstimate(req))
+		a := h.cfg.Pool.PickExcludingForRealmCostAllowed(tried, bare, realm, videoCostEstimate(req), h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}
@@ -1036,6 +1040,7 @@ func (h *Handler) pollVideoTask(w http.ResponseWriter, r *http.Request, taskID s
 	}
 	start := time.Now()
 	st := &chatStat{start: start, model: "", mode: "video", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id

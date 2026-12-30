@@ -121,6 +121,9 @@ func (h *Handler) images(w http.ResponseWriter, r *http.Request, edit bool) {
 		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(merr, "model_unavailable"), merr.Error())
 		return
 	}
+	if !h.checkEntryKeyModelAccess(w, r, asString(req["model"]), bare) {
+		return
+	}
 	req["model"] = bare
 	out, err := json.Marshal(req)
 	if err != nil {
@@ -131,6 +134,7 @@ func (h *Handler) images(w http.ResponseWriter, r *http.Request, edit bool) {
 	// 记账：与 chat 同一条管道（请求台账归档由 ServeHTTP 的 isChatEntry 接管，
 	// 这里补账号/模型/用量/扣费 → stdout 流水行 + 面板「请求记录」+ 用量与成本账本）。
 	st := &chatStat{start: start, model: bare, mode: imageMode(edit), toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id
@@ -145,7 +149,7 @@ func (h *Handler) images(w http.ResponseWriter, r *http.Request, edit bool) {
 	tried := map[string]bool{}
 	var lastErr error
 	for attempt := 0; attempt < imageAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealmCost(tried, bare, realm, imageCostEstimate)
+		a := h.cfg.Pool.PickExcludingForRealmCostAllowed(tried, bare, realm, imageCostEstimate, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}
@@ -278,12 +282,16 @@ func (h *Handler) imageGenerate(ctx context.Context, req map[string]any) ([]byte
 	if err != nil {
 		return nil, err
 	}
+	if info := entryAuthFromContext(ctx); !entryKeyModelsAllow(info.Limits.Models, asString(req["model"]), bare) {
+		return nil, codedEntryError("key_restricted", "this entry API key is not allowed to use the requested model")
+	}
 	req["model"] = bare
 	out, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
 	st := newChatStat(time.Now(), bare, false, h.budget)
+	h.bindEntryStatContext(st, ctx)
 	if tr, _ := ctx.Value(requestTraceKey{}).(*requestTrace); tr != nil {
 		st.requestID = tr.id
 		st.clientIP, st.userAgent = tr.clientIP, tr.userAgent
@@ -300,7 +308,7 @@ func (h *Handler) imageGenerate(ctx context.Context, req map[string]any) ([]byte
 			lastErr = err
 			break
 		}
-		a := h.cfg.Pool.PickExcludingForRealmCost(tried, bare, realm, imageCostEstimate)
+		a := h.cfg.Pool.PickExcludingForRealmCostAllowed(tried, bare, realm, imageCostEstimate, h.entryAllowedUIDsContext(ctx))
 		if a == nil {
 			break
 		}

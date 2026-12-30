@@ -227,8 +227,18 @@ func ModelKey(model string) string {
 // 对其他模型仍可用（见 pool.healthyForModel 的 softRateModel 豁免）。若只按账号级
 // 可用性校验，会话会被钉在一个"对当前模型不可用"的号上反复失败。
 func (r *Router) ResolveForModel(key, model string) (string, bool) {
+	return r.resolveForModel(key, model, nil)
+}
+
+// ResolveForModelAllowed 同 ResolveForModel，但只从入口密钥账号白名单内挑号/命中：
+// allowed 为 nil = 不限制；非 nil 时白名单外账号既不命中快路径也不进入分配池。
+func (r *Router) ResolveForModelAllowed(key, model string, allowed map[string]struct{}) (string, bool) {
+	return r.resolveForModel(key, model, allowed)
+}
+
+func (r *Router) resolveForModel(key, model string, allowed map[string]struct{}) (string, bool) {
 	now := time.Now()
-	available := r.availableSet(model)
+	available := r.availableSetFiltered(model, allowed)
 
 	// ── Fast path: RLock 快查 ──────────────────────────────
 	r.mu.RLock()
@@ -272,7 +282,7 @@ func (r *Router) ResolveForModel(key, model string) (string, bool) {
 		fallbackUids = e2.uids
 	}
 
-	uids := r.availableSlice(model)
+	uids := r.availableSliceFiltered(model, allowed)
 	if len(uids) == 0 {
 		return "", false
 	}
@@ -539,7 +549,11 @@ func (r *Router) gcOnce(now time.Time) int {
 
 // availableSet 把 AvailableForModel(model) 的有序列表转集合（快路径命中校验用）。
 func (r *Router) availableSet(model string) map[string]bool {
-	uids := r.availableSlice(model)
+	return r.availableSetFiltered(model, nil)
+}
+
+func (r *Router) availableSetFiltered(model string, allowed map[string]struct{}) map[string]bool {
+	uids := r.availableSliceFiltered(model, allowed)
 	set := make(map[string]bool, len(uids))
 	for _, u := range uids {
 		set[u] = true
@@ -549,13 +563,26 @@ func (r *Router) availableSet(model string) map[string]bool {
 
 // availableSlice 安全调用 AvailableForModel；未注入时回落 Available（nil 视空池）。
 func (r *Router) availableSlice(model string) []string {
+	return r.availableSliceFiltered(model, nil)
+}
+
+func (r *Router) availableSliceFiltered(model string, allowed map[string]struct{}) []string {
+	var uids []string
 	if r.cfg.AvailableForModel != nil {
-		return r.cfg.AvailableForModel(model)
+		uids = r.cfg.AvailableForModel(model)
+	} else if r.cfg.Available != nil {
+		uids = r.cfg.Available()
 	}
-	if r.cfg.Available == nil {
-		return nil
+	if allowed == nil {
+		return uids
 	}
-	return r.cfg.Available()
+	out := make([]string, 0, len(uids))
+	for _, u := range uids {
+		if _, ok := allowed[u]; ok {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func expired(e entry, now time.Time, ttl time.Duration) bool {

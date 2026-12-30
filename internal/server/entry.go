@@ -16,12 +16,21 @@ import (
 
 // entryAuthInfo 请求级入口身份上下文（不含密钥原文）。后续入口域解析会在此
 // 基础上补充最终域、来源等字段；日志/归档只允许读取身份信息。
+// entryKeyLimits 入口密钥的运行期限制策略（来自鉴权时的热快照，不含密钥原文）。
+type entryKeyLimits struct {
+	Models           []string
+	Accounts         []string
+	MaxConcurrent    int
+	DailyCreditLimit float64
+}
+
 type entryAuthInfo struct {
 	KeyID    string
 	KeyName  string
 	KeyRealm string
 	KeyBound bool
 	Admin    bool
+	Limits   entryKeyLimits
 	// Realm 是入口解析后的最终域（cn / global）；Source 标明它来自哪一层。
 	Realm        string
 	Source       entry.Source
@@ -108,6 +117,12 @@ func (h *Handler) authenticateGateway(r *http.Request) gatewayAuthResult {
 					KeyRealm: k.Realm,
 					KeyBound: k.Realm != "",
 					Admin:    false,
+					Limits: entryKeyLimits{
+						Models:           k.Models,
+						Accounts:         k.Accounts,
+						MaxConcurrent:    k.MaxConcurrent,
+						DailyCreditLimit: k.DailyCreditLimit,
+					},
 				},
 			}
 		}

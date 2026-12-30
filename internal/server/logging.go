@@ -78,6 +78,9 @@ type chatStat struct {
 	cacheMiss        int
 	hasCache         bool
 	budget           *dailyBudget
+	// entryKeyID / entryTracker：入口密钥请求收口时把已观测 credit 计入当日限额。
+	entryKeyID   string
+	entryTracker *entryKeyTracker
 
 	finishReason string
 
@@ -139,6 +142,9 @@ func (s *chatStat) done() {
 		s.requestID, s.outcome, s.attempts, s.credit, s.hasCredit,
 		s.clientIP, s.userAgent, s.prep, s.do, s.effort, s.effortReq, s.modelEff)
 	s.budget.add(s.credit, s.hasCredit)
+	if s.entryTracker != nil && s.entryKeyID != "" {
+		s.entryTracker.addCredit(s.entryKeyID, s.credit, s.hasCredit)
+	}
 	s.budget.observeCache(int64(s.cacheHit), int64(s.cacheMiss), s.hasCache)
 	// 上游劣化滑窗采样（见 upstreamhealth.go）：收口处唯一能同时拿到 status /
 	// outcome / TTFB 的地方。纯观测，不改路径。

@@ -82,6 +82,9 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		realm = modelRes.Realm
+		if !h.checkEntryKeyModelAccess(w, r, req.Model, modelRes.Bare) {
+			return
+		}
 	}
 	allowCrossFallback := entryFallbackAllowed(r2)
 
@@ -141,7 +144,7 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) fetchInRealm(w http.ResponseWriter, r *http.Request, target, realm string, tried map[string]bool) (error, bool) {
 	var lastErr error
 	for attempt := 0; attempt < searchAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}

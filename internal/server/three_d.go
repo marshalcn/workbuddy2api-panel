@@ -268,6 +268,9 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realm, model := modelRes.Realm, modelRes.Bare
+	if !h.checkEntryKeyModelAccess(w, r, modelRaw, model, "hy-3d") {
+		return
+	}
 	req["model"] = model
 	body, err := threeDUpstreamBody(req)
 	if err != nil {
@@ -276,6 +279,7 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	st := &chatStat{start: start, model: "hy-3d", mode: "3d", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id
@@ -286,7 +290,7 @@ func (h *Handler) threeDGenerations(w http.ResponseWriter, r *http.Request) {
 	var lastErr error
 	tried := map[string]bool{}
 	for attempt := 0; attempt < threeDAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "hy-3d", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "hy-3d", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}
@@ -565,6 +569,7 @@ func (h *Handler) threeDTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	st := &chatStat{start: start, model: "hy-3d", mode: "3d", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id

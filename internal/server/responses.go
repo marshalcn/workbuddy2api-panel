@@ -64,6 +64,12 @@ func (h *Handler) responses(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	// 入口密钥模型白名单先于托管工具探测/出图：被拒模型不能先触达上游。
+	if !h.entryKeyAllowsChatModel(r, chatBodyModel(chat)) {
+		writeEntryKeyLimitError(w, r, http.StatusForbidden, "key_restricted",
+			"this entry API key is not allowed to use the requested model")
+		return
+	}
 	// stream 标志在增强前后不变（增强只追加 messages），先建回程写入器：下面的积分闸
 	// 要和 chatCompletions 里的拒绝走同一条回程（流式请求的拒绝也折成 response.failed）。
 	var peek struct {

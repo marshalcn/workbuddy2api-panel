@@ -135,11 +135,15 @@ func (h *Handler) speech(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
 		return
 	}
+	if !h.checkEntryKeyModelAccess(w, r, req.Model, upstream.TTSModel) {
+		return
+	}
 
 	// 记账：与 videos 同一条管道（台账行由 ServeHTTP 的 isChatEntry 接管，这里补
 	// 账号/模型/结果）。校验失败的返回不挂 stat——那些是客户端错误、没选号。
 	start := time.Now()
 	st := &chatStat{start: start, model: upstream.TTSModel, mode: "audio", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id
@@ -150,7 +154,7 @@ func (h *Handler) speech(w http.ResponseWriter, r *http.Request) {
 	tried := map[string]bool{}
 	var lastErr error
 	for attempt := 0; attempt < audioAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}
@@ -251,6 +255,9 @@ func (h *Handler) transcriptions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
 		return
 	}
+	if !h.checkEntryKeyModelAccess(w, r, r.FormValue("model"), "asr") {
+		return
+	}
 	// OpenAI 的 response_format：json（默认）/ text 可选；srt/vtt/verbose_json 要时间戳，
 	// 上游不返回，明确拒掉而不是静默回 json。
 	format := strings.ToLower(strings.TrimSpace(r.FormValue("response_format")))
@@ -263,6 +270,7 @@ func (h *Handler) transcriptions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	st := &chatStat{start: time.Now(), model: "asr", mode: "audio", toks: -1, budget: h.budget}
+	h.bindEntryStat(st, r)
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.stat = st
 		st.requestID = tr.id
@@ -273,7 +281,7 @@ func (h *Handler) transcriptions(w http.ResponseWriter, r *http.Request) {
 	tried := map[string]bool{}
 	var lastErr error
 	for attempt := 0; attempt < audioAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}

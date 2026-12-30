@@ -248,6 +248,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, entryErrorCodeOr(realmErr, "invalid_request"), realmErr.Error())
 		return
 	}
+	modelBare := ""
 	if strings.TrimSpace(req.Model) != "" {
 		modelRes, modelErr := h.resolveEntryModel(r2, req.Model)
 		if modelErr != nil {
@@ -255,6 +256,10 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		realm = modelRes.Realm
+		modelBare = modelRes.Bare
+	}
+	if modelBare != "" && !h.checkEntryKeyModelAccess(w, r, req.Model, modelBare) {
+		return
 	}
 
 	// DeepSeek Search API 兼容层只服务「要 DeepSeek 形状」的请求：DSH 按 UA 判定，
@@ -272,7 +277,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	var lastErr error
 	for attempt := 0; attempt < searchAttempts; attempt++ {
-		a := h.cfg.Pool.PickExcludingForRealm(tried, "", realm)
+		a := h.cfg.Pool.PickExcludingForRealmAllowed(tried, "", realm, h.entryAllowedUIDs(r))
 		if a == nil {
 			break
 		}

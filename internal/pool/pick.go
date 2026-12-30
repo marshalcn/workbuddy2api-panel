@@ -41,27 +41,46 @@ func (p *Pool) PickExcludingForRealm(tried map[string]bool, reqModel, realm stri
 	return p.pick(tried, reqModel, realm)
 }
 
+// PickExcludingForRealmAllowed 同 PickExcludingForRealm，另按入口密钥账号白名单
+// 过滤候选（allowed 为 nil = 不限制；非 nil 空集 = 没有可选账号）。账号限制与
+// 域/模型限制在候选阶段取交集：被排除的账号不会进入权重/策略/兜底任何路径。
+func (p *Pool) PickExcludingForRealmAllowed(tried map[string]bool, reqModel, realm string, allowed map[string]struct{}) *auth.Auth {
+	return p.pickCostFiltered(tried, reqModel, realm, 0, allowed)
+}
+
 // PickExcludingForRealmCost 媒体派发选号：同 PickExcludingForRealm，但候选还须满足
 // 「余额 − 本次预估 cost ≥ 该号保留线」（免费档 / 余额未知 / 保留线 0 不拦）。
 // 上游 hub 96085081f：账户级 reserveBlocked 只比「当前余额」，一条 103 积分的视频
 // 能把余额 150、保留线 100 的号一次打到 47。
 func (p *Pool) PickExcludingForRealmCost(tried map[string]bool, reqModel, realm string, cost float64) *auth.Auth {
-	return p.pickCost(tried, reqModel, realm, cost)
+	return p.pickCostFiltered(tried, reqModel, realm, cost, nil)
+}
+
+// PickExcludingForRealmCostAllowed 同 PickExcludingForRealmCost，叠加入口密钥账号
+// 白名单过滤（nil = 不限制）。
+func (p *Pool) PickExcludingForRealmCostAllowed(tried map[string]bool, reqModel, realm string, cost float64, allowed map[string]struct{}) *auth.Auth {
+	return p.pickCostFiltered(tried, reqModel, realm, cost, allowed)
 }
 
 // pick 在 healthy 候选集中按权重加权随机选出账号，并记录 lastUsed（防并发撞号）。
 // reqModel 非空时把健康口径换成 healthyForModel（6004 模型豁免生效）。
 // realm 非空时候选过滤叠加 Realm()==realm 谓词（分池选号域）。
 func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
-	return p.pickCost(tried, reqModel, realm, 0)
+	return p.pickCostFiltered(tried, reqModel, realm, 0, nil)
 }
 
-// pickCost 是 pick 的实现；cost > 0 时叠加「扣完本次预估不跌破保留线」的候选过滤。
-func (p *Pool) pickCost(tried map[string]bool, reqModel, realm string, cost float64) *auth.Auth {
+// pickCostFiltered 是 pick 的实现；cost > 0 时叠加「扣完本次预估不跌破保留线」的
+// 候选过滤；allowed 非 nil 时再叠加入口密钥账号白名单（uid 不在集合内即排除）。
+func (p *Pool) pickCostFiltered(tried map[string]bool, reqModel, realm string, cost float64, allowed map[string]struct{}) *auth.Auth {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
-	realmOK := func(e *entry) bool { return realm == "" || e.a.Realm() == realm }
+	realmOK := func(e *entry) bool {
+		if realm != "" && e.a.Realm() != realm {
+			return false
+		}
+		return uidAllowed(allowed, e.a.UID)
+	}
 	// 不健康 / 在途占满 / 保留积分停牌：都不接单（判据统一在 Pool.selectable；
 	// reqModel 非空时用 healthyForModel 口径）。
 	selectableOf := func(e *entry) bool { return realmOK(e) && p.selectable(e, now, reqModel, false) }
@@ -86,6 +105,9 @@ func (p *Pool) pickCost(tried map[string]bool, reqModel, realm string, cost floa
 	lockStillEligible := false
 	if expiringDays > 0 {
 		lockedUID = p.expiringFirstLocks[lockKey]
+		if lockedUID != "" && !uidAllowed(allowed, lockedUID) {
+			lockedUID = "" // 入口密钥账号白名单之外的目标不能继续锁着
+		}
 		if lockedUID != "" {
 			if le := p.byUID[lockedUID]; le != nil {
 				// 锁是否继续保留看“账号本身是否仍合格”， temporarily in-flight full 不释放：
@@ -96,6 +118,9 @@ func (p *Pool) pickCost(tried map[string]bool, reqModel, realm string, cost floa
 	}
 	for uid, e := range p.byUID {
 		if tried != nil && tried[uid] {
+			continue
+		}
+		if !uidAllowed(allowed, uid) {
 			continue
 		}
 		// 惰性清理过期的模型级冷却与成本台账（两者的 map 都不无限膨胀；
@@ -143,7 +168,7 @@ func (p *Pool) pickCost(tried map[string]bool, reqModel, realm string, cost floa
 	if len(cands) == 0 {
 		// 全冷却兜底：无 healthy 候选时，从冷却账号里选 until 最早到期的一个
 		// （熔断/冷却共用 expiry 口径，取较早截止者）。禁用的账号永不参与兜底。
-		return p.pickEarliestExpiryLocked(tried, now, realm, reqModel, cost)
+		return p.pickEarliestExpiryLocked(tried, now, realm, reqModel, cost, allowed)
 	}
 	// 账号优先级（issue #62）：配了优先级的号构成「先烧层」，层内有号可用时其余号一律
 	// 不接单——「优先消耗某个账号的余额」是一条硬语义，加权排序做不到（排序只改抽签
@@ -444,10 +469,13 @@ func (p *Pool) exclusiveBlockedForRealmModel(e *entry, model, realm string) bool
 // 这里，若兜底不看保底，触底号会被「捞回来」继续接收费模型——表现为同一条
 // floor WARN 反复刷同一个号（实测：credits=1 < floor=150 仍持续中选）。
 // 兜底是**最后一道**选号路径，保底在它之前挡不住就等于没挡。
-func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, realm, model string, cost float64) *auth.Auth {
+func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, realm, model string, cost float64, allowed map[string]struct{}) *auth.Auth {
 	var best *entry
 	for uid, e := range p.byUID {
 		if tried != nil && tried[uid] {
+			continue
+		}
+		if !uidAllowed(allowed, uid) {
 			continue
 		}
 		if realm != "" && e.a.Realm() != realm {
@@ -504,6 +532,15 @@ func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, re
 	p.pickSeq++
 	best.usedSeq = p.pickSeq
 	return best.a
+}
+
+// uidAllowed 判断入口密钥账号白名单是否放行 uid（nil = 不限制）。
+func uidAllowed(allowed map[string]struct{}, uid string) bool {
+	if allowed == nil {
+		return true
+	}
+	_, ok := allowed[uid]
+	return ok
 }
 
 // inFlightFull 报告账号是否已占满在途名额（上限按 realm 分档，见 inFlightLimit；
