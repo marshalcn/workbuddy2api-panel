@@ -78,8 +78,9 @@ type chatStat struct {
 	cacheMiss        int
 	hasCache         bool
 	budget           *dailyBudget
-	// entryKeyID / entryTracker：入口密钥请求收口时把已观测 credit 计入当日限额。
+	// entryKeyID / entryKeyName / entryTracker：入口密钥身份归属与当日限额计数。
 	entryKeyID   string
+	entryKeyName string
 	entryTracker *entryKeyTracker
 
 	finishReason string
@@ -615,6 +616,11 @@ type requestTrace struct {
 	id    string
 	start time.Time
 	stat  *chatStat
+	// 入口归属（鉴权/入口解析时写入；不含密钥原文）：域、来源与密钥 id/名称。
+	realm       string
+	entrySource string
+	keyID       string
+	keyName     string
 	// path 本次请求的真实入站路径（isChatEntry 四条之一），归档事件按它记录——
 	// 来源采集与归档已覆盖 /v1/responses、/v1/messages，不能再写死 chat 路径。
 	path string
@@ -624,6 +630,23 @@ type requestTrace struct {
 	// context 本轮会话上下文（见 archiveContext），由 logging.request_archive_context
 	// 决定是否填充；关掉时保持 nil，事件里不出现该字段。
 	context json.RawMessage
+}
+
+// captureEntryAuth 把入口解析上下文写入 trace（只存身份字段，绝不存密钥原文）。
+func (t *requestTrace) captureEntryAuth(info entryAuthInfo) {
+	if t == nil {
+		return
+	}
+	if info.KeyID != "" {
+		t.keyID = info.KeyID
+		t.keyName = info.KeyName
+	}
+	if info.Realm != "" {
+		t.realm = info.Realm
+	}
+	if info.Source != "" {
+		t.entrySource = string(info.Source)
+	}
 }
 
 // captureClientInfo 采集调用来源（客户端 IP + 截断后的 UA）。开关关闭时保持空串：
@@ -762,10 +785,14 @@ func requestTraceFrom(r *http.Request) *requestTrace {
 
 func (t *requestTrace) event(status int) reqlog.Event {
 	e := reqlog.Event{
-		Time:      t.start,
-		RequestID: t.id,
-		Path:      t.path,
-		Status:    status,
+		Time:        t.start,
+		RequestID:   t.id,
+		Path:        t.path,
+		Status:      status,
+		Realm:       t.realm,
+		KeyID:       t.keyID,
+		KeyName:     t.keyName,
+		EntrySource: t.entrySource,
 	}
 	duration := time.Since(t.start)
 	e.DurationMs = duration.Milliseconds()
@@ -782,7 +809,13 @@ func (t *requestTrace) event(status int) reqlog.Event {
 		e.Account = logfmt.Label(s.uid, s.nick)
 		e.Model = s.model
 		e.ModelEff = s.modelEff
-		e.Realm = s.realm
+		if s.realm != "" {
+			e.Realm = s.realm
+		}
+		if e.KeyID == "" && s.entryKeyID != "" {
+			e.KeyID = s.entryKeyID
+			e.KeyName = s.entryKeyName
+		}
 		e.ConversationKey = logfmt.Truncate(s.convKey, maxConversationKeyLen)
 		e.ConversationSource = s.convSource
 		e.Outcome = s.outcome

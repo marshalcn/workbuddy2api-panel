@@ -54,7 +54,7 @@ func (p *Panel) modelLimits(w http.ResponseWriter, r *http.Request) {
 		"error":    errText,
 		"view":     tr.View(),
 		"fallback": fallback,
-		"events":   tr.Events(),
+		"events":   p.filterLimitEvents(tr.Events(), r.URL.Query()),
 	})
 }
 

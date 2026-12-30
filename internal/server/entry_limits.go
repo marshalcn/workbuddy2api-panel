@@ -246,6 +246,7 @@ func (h *Handler) bindEntryStat(st *chatStat, r *http.Request) {
 		return
 	}
 	st.entryKeyID = info.KeyID
+	st.entryKeyName = info.KeyName
 	st.entryTracker = &h.entryLimits
 }
 
@@ -258,6 +259,7 @@ func (h *Handler) bindEntryStatContext(st *chatStat, ctx context.Context) {
 		return
 	}
 	st.entryKeyID = info.KeyID
+	st.entryKeyName = info.KeyName
 	st.entryTracker = &h.entryLimits
 }
 

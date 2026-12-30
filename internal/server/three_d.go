@@ -730,6 +730,7 @@ func (h *Handler) recordThreeDUsage(st *chatStat, realm, uid string, state upstr
 	h.cfg.Pool.NoteModelCost(uid, "hy-3d", state.Credit, 0)
 	if h.cfg.Usage != nil {
 		h.cfg.Usage.Add(time.Now(), realm, uid, "hy-3d", usage.Delta{
+			KeyID: st.entryKeyID, KeyName: st.entryKeyName,
 			Credit: state.Credit, HasCredit: true,
 			LatencyMs: time.Since(start).Milliseconds(), HasLatency: true,
 		}, false)

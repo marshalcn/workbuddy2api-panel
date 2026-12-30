@@ -81,6 +81,12 @@ type Event struct {
 	// 而 Model / ModelEff 常是不带域前缀的裸名：面板的模型可用性靠它区分
 	// 「这条成功流量属于哪个域的模型」，缺了它裸名只能两边都认。空 = 没选到账号。
 	Realm string `json:"realm,omitempty"`
+	// KeyID / KeyName 入口密钥身份归属（绝不记录密钥原文）。KeyID 是稳定身份，
+	// KeyName 是写入时的可读名称快照；旧记录两者为空 = 未归属/历史。
+	KeyID   string `json:"key_id,omitempty"`
+	KeyName string `json:"key_name,omitempty"`
+	// EntrySource 入口域来源（path/key/explicit/default/fallback），供日志与回退排查。
+	EntrySource string `json:"entry_source,omitempty"`
 	// ConversationKey 对话级积分归集的键。取值顺序在 chatCompletions 里算一次：
 	// 客户端 conversation_id → 客户端会话键（metadata.conversation_id /
 	// prompt_cache_key）→ 网关派生键（system + 首条 user 的 SHA-256，d- 前缀）。
@@ -140,8 +146,16 @@ type Filter struct {
 	Model     string
 	ClientIP  string
 	UserAgent string
-	From      time.Time
-	To        time.Time
+	// Realm 按入口/服务域精确筛选（cn/global；intl 归一为 global；
+	// unattributed/history 匹配缺失域的旧记录）。
+	Realm string
+	// KeyID / KeyName / Key 按入口密钥归属筛选（KeyID 子串/KeyName 子串；
+	// Key 匹配 id 或名称任一；unattributed/history 匹配缺失密钥的旧记录）。
+	KeyID   string
+	KeyName string
+	Key     string
+	From    time.Time
+	To      time.Time
 }
 
 // ArchiveStats 归档存储状态。
@@ -1107,6 +1121,9 @@ func readFile(path string, filter Filter) ([]Event, int, error) {
 	}
 }
 
+// Match 报告事件是否满足筛选条件（面板 request_metrics 的 recent 过滤复用同一口径）。
+func (f Filter) Match(e Event) bool { return f.match(e) }
+
 func (f Filter) match(e Event) bool {
 	if f.Outcome != "" && e.Outcome != f.Outcome {
 		return false
@@ -1123,11 +1140,79 @@ func (f Filter) match(e Event) bool {
 	if !containsFold(e.UserAgent, f.UserAgent) {
 		return false
 	}
+	if !realmFilterMatches(e.Realm, f.Realm) {
+		return false
+	}
+	if !keyFilterMatches(e, f) {
+		return false
+	}
 	if !f.From.IsZero() && e.Time.Before(f.From) {
 		return false
 	}
 	if !f.To.IsZero() && e.Time.After(f.To) {
 		return false
+	}
+	return true
+}
+
+func isUnattributedToken(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "unattributed", "history", "legacy", "none", "未归属", "未归属/历史", "历史":
+		return true
+	}
+	return false
+}
+
+func realmFilterMatches(eventRealm, want string) bool {
+	w := strings.ToLower(strings.TrimSpace(want))
+	if w == "" {
+		return true
+	}
+	if w == "intl" {
+		w = "global"
+	}
+	ev := strings.ToLower(strings.TrimSpace(eventRealm))
+	if isUnattributedToken(w) {
+		return ev == ""
+	}
+	return ev == w
+}
+
+func eventKeyName(e Event) string {
+	if strings.TrimSpace(e.KeyName) != "" {
+		return e.KeyName
+	}
+	return e.KeyID
+}
+
+func keyFilterMatches(e Event, f Filter) bool {
+	if strings.TrimSpace(f.KeyID) != "" {
+		if isUnattributedToken(f.KeyID) {
+			if strings.TrimSpace(e.KeyID) != "" {
+				return false
+			}
+		} else if !containsFold(e.KeyID, f.KeyID) {
+			return false
+		}
+	}
+	if strings.TrimSpace(f.KeyName) != "" {
+		if isUnattributedToken(f.KeyName) {
+			if strings.TrimSpace(e.KeyID) != "" {
+				return false
+			}
+		} else if !containsFold(e.KeyName, f.KeyName) && !containsFold(e.KeyID, f.KeyName) {
+			return false
+		}
+	}
+	if strings.TrimSpace(f.Key) != "" {
+		if isUnattributedToken(f.Key) {
+			if strings.TrimSpace(e.KeyID) != "" {
+				return false
+			}
+		} else if !containsFold(e.KeyID, f.Key) && !containsFold(e.KeyName, f.Key) &&
+			!containsFold(eventKeyName(e), f.Key) {
+			return false
+		}
 	}
 	return true
 }

@@ -422,6 +422,8 @@ func recordImageUsage(h *Handler, st *chatStat, realm, uid, bare, modelRate stri
 		logfmt.Label(uid, st.nick), bare, imgs, u.Credit, time.Since(start).Round(time.Millisecond))
 	if h.cfg.Usage != nil {
 		h.cfg.Usage.Add(time.Now(), realm, uid, bare, usage.Delta{
+			KeyID:           st.entryKeyID,
+			KeyName:         st.entryKeyName,
 			PromptTokens:    u.InputTokens,
 			HasPromptTokens: u.InputTokens > 0,
 			TotalTokens:     u.TotalTokens,

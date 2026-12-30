@@ -1794,7 +1794,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				}
 				resetAt, _ := time.Parse(time.RFC3339, row.QuotaResetAt)
 				tr.RecordLimitEvent(ratelimit.LimitEvent{
-					At: time.Now(), Realm: realm, Model: curModel, Source: source,
+					At: time.Now(), Realm: realm, KeyID: st.entryKeyID, KeyName: st.entryKeyName,
+					Model: curModel, Source: source,
 					Scope:  ratelimit.LimitEventScopePool,
 					Tokens: row.Pool.UsedTokens, Credits: row.Pool.UsedCredits,
 					Requests: row.Usage.Requests, ResetAt: resetAt, Reason: d.Reason,
@@ -2100,6 +2101,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				rate = h.cfg.Upstream.ModelRate(realm, delta.Model)
 			}
 			h.cfg.Usage.Add(time.Now(), realm, uid, delta.Model, usage.Delta{
+				KeyID:            st.entryKeyID,
+				KeyName:          st.entryKeyName,
 				PromptTokens:     delta.PromptTokens,
 				HasPromptTokens:  delta.HasPromptTokens,
 				CompletionTokens: delta.CompletionTokens,
@@ -2370,7 +2373,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				row, _ := tr.RowOf(realm, curModel)
 				resetAt, _ := time.Parse(time.RFC3339, row.QuotaResetAt)
 				tr.RecordLimitEvent(ratelimit.LimitEvent{
-					At: time.Now(), Realm: realm, Model: curModel, Source: ratelimit.LimitSourceLocalQuota,
+					At: time.Now(), Realm: realm, KeyID: st.entryKeyID, KeyName: st.entryKeyName,
+					Model: curModel, Source: ratelimit.LimitSourceLocalQuota,
 					Scope:  ratelimit.LimitEventScopePool,
 					Tokens: row.Pool.UsedTokens, Credits: row.Pool.UsedCredits,
 					Requests: row.Usage.Requests, ResetAt: resetAt,
@@ -2693,7 +2697,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					}
 					snap := tr.UsageSnapshot(realm, acct.UID, curModel)
 					tr.RecordLimitEvent(ratelimit.LimitEvent{
-						At: time.Now(), Realm: realm, UID: acct.UID, Model: curModel,
+						At: time.Now(), Realm: realm, KeyID: st.entryKeyID, KeyName: st.entryKeyName,
+						UID: acct.UID, Model: curModel,
 						Source: ratelimit.LimitSourceUpstream6004, Scope: ratelimit.LimitEventScopeAccount,
 						Tokens: snap.Tokens, Credits: snap.Credits,
 						CreditSamples: snap.CreditSamples, Requests: snap.Requests,
@@ -2953,7 +2958,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				if resetAt.IsZero() && uerr.RetryAfter > 0 {
 					resetAt = time.Now().Add(uerr.RetryAfter)
 				}
-				h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, string(respBody), resetAt)
+				h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, string(respBody), resetAt, st.entryKeyID, st.entryKeyName)
 			}
 			fail(acct.UID)
 			if kind == upstream.ErrSoftRate && upstream.IsModelRateLimit(string(respBody)) &&
@@ -3065,7 +3070,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 							source, code = ratelimit.LimitSourceUpstream6004, 6004
 						}
 						resetAt, _ := upstream.ParseRateReset(hv.Payload)
-						h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, hv.Payload, resetAt)
+						h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, hv.Payload, resetAt, st.entryKeyID, st.entryKeyName)
 					}
 					if kind == upstream.ErrSoftRate && upstream.IsModelRateLimit(hv.Payload) &&
 						!upstream.IsModelBusy(hv.Payload) && curModel == "deepseek-v4.1-flash" && tryPoolQuotaFallback(fallbackTo()) {
@@ -3147,7 +3152,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 								source, code = ratelimit.LimitSourceUpstream6004, 6004
 							}
 							resetAt, _ := upstream.ParseRateReset(payload)
-							h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, payload, resetAt)
+							h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, payload, resetAt, st.entryKeyID, st.entryKeyName)
 						}
 						log.Printf("WARN: [server] stream acct=%s model=%s: upstream error frame after output kind=%s payload=%s (cooled, not rotating)",
 							logfmt.Label(acct.UID, acct.Nickname), bareModel, kind, logfmt.Truncate(payload, 200))
@@ -3407,7 +3412,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 							source, code = ratelimit.LimitSourceUpstream6004, 6004
 						}
 						resetAt, _ := upstream.ParseRateReset(fe.Payload)
-						h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, fe.Payload, resetAt)
+						h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, fe.Payload, resetAt, st.entryKeyID, st.entryKeyName)
 					}
 					if kind == upstream.ErrSoftRate && upstream.IsModelRateLimit(fe.Payload) &&
 						!upstream.IsModelBusy(fe.Payload) && curModel == "deepseek-v4.1-flash" && tryPoolQuotaFallback(fallbackTo()) {
@@ -4184,13 +4189,14 @@ var requestErrorCodes = map[upstream.ErrKind]string{
 // recordUpstreamLimitEvent 把一次真实的 6004/429 命中冻结成账本事件。
 // 事件里的 token/积分是本地窗口账本在触发时刻的累计，不是上游内部计数器：
 // 6004 响应通常没有 usage，这次失败请求本身也不能当成一次成功 token 消耗。
-func (h *Handler) recordUpstreamLimitEvent(realm, uid, model, source string, code int, body string, resetAt time.Time) {
+func (h *Handler) recordUpstreamLimitEvent(realm, uid, model, source string, code int, body string, resetAt time.Time, keyID, keyName string) {
 	if h == nil || h.cfg.ModelLimits == nil {
 		return
 	}
 	snap := h.cfg.ModelLimits.UsageSnapshot(realm, uid, model)
 	h.cfg.ModelLimits.RecordLimitEvent(ratelimit.LimitEvent{
-		At: time.Now(), Realm: realm, UID: uid, Model: model, Source: source,
+		At: time.Now(), Realm: realm, KeyID: keyID, KeyName: keyName,
+		UID: uid, Model: model, Source: source,
 		Scope:  ratelimit.LimitEventScopeAccount,
 		Tokens: snap.Tokens, Credits: snap.Credits, CreditSamples: snap.CreditSamples,
 		Requests: snap.Requests, UpstreamCode: code, ResetAt: resetAt, Reason: body,

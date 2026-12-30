@@ -875,9 +875,21 @@ func (p *Panel) requestMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	snap := p.cfg.RequestLog.Snapshot()
 	// 显式 "0"/"false" 才跳过；缺省保持原行为（recent 在），避免破坏既有调用方。
-	if v := r.URL.Query().Get("recent"); v == "0" || strings.EqualFold(v, "false") {
+	q := r.URL.Query()
+	if v := q.Get("recent"); v == "0" || strings.EqualFold(v, "false") {
 		snap.Recent = nil
 	}
+	if len(snap.Recent) > 0 {
+		filter := reqLogFilterFromQuery(q)
+		rows := make([]reqlog.Event, 0, len(snap.Recent))
+		for _, e := range snap.Recent {
+			if filter.Match(e) {
+				rows = append(rows, e)
+			}
+		}
+		snap.Recent = rows
+	}
+	enrichEventKeyNames(snap.Recent, p.liveKeyNames())
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -900,15 +912,7 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 		limit = 1000
 	}
 	q := r.URL.Query()
-	rows, err := p.cfg.RequestLog.ReadArchive(limit, reqlog.Filter{
-		Outcome:   q.Get("outcome"),
-		Account:   q.Get("account"),
-		Model:     q.Get("model"),
-		ClientIP:  q.Get("client_ip"),
-		UserAgent: q.Get("user_agent"),
-		From:      parseTimeParam(q.Get("from")),
-		To:        parseTimeParam(q.Get("to")),
-	})
+	rows, err := p.cfg.RequestLog.ReadArchive(limit, reqLogFilterFromQuery(q))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -918,7 +922,13 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []reqlog.Event{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": rows, "limit": limit})
+	names := p.liveKeyNames()
+	enrichEventKeyNames(rows, names)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": rows,
+		"limit":   limit,
+		"by_key":  sumEventsByKey(rows, names),
+	})
 }
 
 // requestLogsClear 清空归档目录里的请求事件文件（面板「清空归档」）。
@@ -1921,13 +1931,17 @@ func (p *Panel) usage(w http.ResponseWriter, r *http.Request) {
 			win.Hours = 1440
 		}
 	}
+	filterRealm, filterKeyID, filterKeyName, filterKey := attributionFilterFromQuery(q)
+	win.Realm, win.KeyID, win.KeyName, win.Key = filterRealm, filterKeyID, filterKeyName, filterKey
 	// 昵称仅用于展示，取自池快照（不含任何凭证）。
 	nicks := p.nicknames()
 	var currentRate func(realm, model string) string
 	if p.cfg.Upstream != nil {
 		currentRate = p.cfg.Upstream.ModelRate
 	}
-	writeJSON(w, http.StatusOK, p.cfg.Usage.SnapshotWindow(win, nicks, currentRate))
+	snap := p.cfg.Usage.SnapshotWindow(win, nicks, currentRate)
+	enrichUsageKeyNames(&snap, p.liveKeyNames())
+	writeJSON(w, http.StatusOK, snap)
 }
 
 // parseTimeParam 解析时间查询参数：unix 秒（前端默认）或 RFC3339（便于手工调
@@ -1993,6 +2007,7 @@ func (p *Panel) usageConversations(w http.ResponseWriter, r *http.Request) {
 	// 的区别，两者归一到同一份结果没问题，但缓存键跟着解析值走会多算/少算。
 	cacheKey := strings.Join([]string{
 		strconv.Itoa(limit), q.Get("account"), q.Get("model"), q.Get("from"), q.Get("to"),
+		q.Get("realm"), q.Get("key_id"), q.Get("key_name"), q.Get("key"),
 	}, "\x00")
 	p.convMu.Lock()
 	if p.convCache != nil && p.convCacheKey == cacheKey && time.Since(p.convCacheAt) < convCacheTTL {
@@ -2003,12 +2018,7 @@ func (p *Panel) usageConversations(w http.ResponseWriter, r *http.Request) {
 	}
 	p.convMu.Unlock()
 
-	rep, err := p.cfg.RequestLog.Conversations(reqlog.Filter{
-		Account: q.Get("account"),
-		Model:   q.Get("model"),
-		From:    parseTimeParam(q.Get("from")),
-		To:      parseTimeParam(q.Get("to")),
-	}, limit)
+	rep, err := p.cfg.RequestLog.Conversations(reqLogFilterFromQuery(q), limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

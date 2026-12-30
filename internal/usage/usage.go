@@ -47,9 +47,12 @@ const (
 )
 
 // fileVersion 是 usage.json 的当前格式版本。版本 2 增加积分观测字段，版本 3
-// 增加模型生效倍率分区，版本 4 增加前缀缓存命中/未命中累计；
-// 旧版本缺失字段按零值加载，旧数据不会丢弃。
-const fileVersion = 4
+// 增加模型生效倍率分区，版本 4 增加前缀缓存命中/未命中累计，版本 5 增加入口密钥
+// 归属（key_id/key_name）；旧版本缺失字段按零值加载，旧数据不会丢弃。
+const fileVersion = 5
+
+// UnattributedKeyLabel 是旧数据/无入口密钥归属记录在面板汇总里的显示标签。
+const UnattributedKeyLabel = "未归属/历史"
 
 // bucket 一个 (时间片, realm, uid, model, rate) 的累计量。
 // JSON 字段名刻意取短，因为桶数量会随时间增长。
@@ -58,6 +61,9 @@ type bucket struct {
 	Realm string `json:"r"`
 	UID   string `json:"u"`
 	Model string `json:"m"`
+	// KeyID/KeyName 入口密钥归属（不落密钥原文）。旧桶缺失时为空，归入未归属/历史。
+	KeyID   string `json:"key_id,omitempty"`
+	KeyName string `json:"key_name,omitempty"`
 	// Rate 请求时生效的积分倍率（规范化数值；旧桶为空）。上游 PR #69 引入：
 	// 同一模型不同倍率档分开聚合，才能算准「这段倍率下的积分/Token」。
 	Rate  string  `json:"x,omitempty"`
@@ -91,7 +97,7 @@ type file struct {
 type Recorder struct {
 	mu      sync.Mutex
 	path    string
-	buckets map[string]*bucket // key: scope|realm|uid|model|rate
+	buckets map[string]*bucket // key: scope|realm|uid|model|rate|keyID
 	dirty   bool
 	started time.Time
 
@@ -182,6 +188,14 @@ type Delta struct {
 	HasCredit bool
 	// ModelRate 请求时生效的积分倍率（规范化数值文本；目录缓存取不到则为空）。
 	ModelRate string
+	// KeyID/KeyName 入口密钥归属身份（来自鉴权上下文；不含密钥原文）。
+	KeyID   string
+	KeyName string
+}
+
+// bucketKey 构造桶键：密钥身份按 KeyID 入键（改名不拆账，KeyName 仅作快照）。
+func bucketKey(scope, realm, uid, model, rate, keyID string) string {
+	return scope + "|" + realm + "|" + uid + "|" + model + "|" + rate + "|" + keyID
 }
 
 // Add 记录一次请求尝试。
@@ -199,15 +213,21 @@ func (r *Recorder) Add(now time.Time, realm, uid, model string, d Delta, ok bool
 		model = "(unknown)"
 	}
 	scope := "h:" + now.Format(hourLayout)
-	key := scope + "|" + realm + "|" + uid + "|" + model + "|" + d.ModelRate
+	keyID := strings.TrimSpace(d.KeyID)
+	keyName := strings.TrimSpace(d.KeyName)
+	key := bucketKey(scope, realm, uid, model, d.ModelRate, keyID)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	b := r.buckets[key]
 	if b == nil {
-		b = &bucket{Scope: scope, Realm: realm, UID: uid, Model: model, Rate: d.ModelRate}
+		b = &bucket{Scope: scope, Realm: realm, UID: uid, Model: model, Rate: d.ModelRate,
+			KeyID: keyID, KeyName: keyName}
 		r.buckets[key] = b
+	} else if keyID != "" && keyName != "" && b.KeyName != keyName {
+		// 同一密钥改名后更新展示名快照；旧桶仍按 id 聚合，改名不拆账。
+		b.KeyName = keyName
 	}
 	b.Req++
 	if !ok {
@@ -282,7 +302,7 @@ func (r *Recorder) Rollup(now time.Time) {
 			continue
 		}
 		day := "d:" + ts.Format(dayLayout)
-		cand = append(cand, move{k, day + "|" + b.Realm + "|" + b.UID + "|" + b.Model + "|" + b.Rate, ts})
+		cand = append(cand, move{k, bucketKey(day, b.Realm, b.UID, b.Model, b.Rate, b.KeyID), ts})
 	}
 	sort.Slice(cand, func(i, j int) bool { return cand[i].ts.Before(cand[j].ts) })
 	folded := 0
@@ -303,6 +323,9 @@ func (r *Recorder) Rollup(now time.Time) {
 			dst = &cp
 			r.buckets[m.to] = dst
 		} else {
+			if dst.KeyName == "" && src.KeyName != "" {
+				dst.KeyName = src.KeyName
+			}
 			dst.Req += src.Req
 			dst.Err += src.Err
 			dst.PT += src.PT
@@ -344,7 +367,7 @@ func (r *Recorder) load() error {
 	}
 	for i := range f.Buckets {
 		b := f.Buckets[i]
-		r.buckets[b.Scope+"|"+b.Realm+"|"+b.UID+"|"+b.Model+"|"+b.Rate] = &b
+		r.buckets[bucketKey(b.Scope, b.Realm, b.UID, b.Model, b.Rate, b.KeyID)] = &b
 	}
 	log.Printf("[usage] 已恢复 %d 个用量桶（%s）", len(r.buckets), r.path)
 	return nil
@@ -473,6 +496,15 @@ type KeyedAgg struct {
 	Agg
 }
 
+// KeyAgg 按入口密钥聚合的一行（key_id 为稳定身份，key_name 为当前/快照名称）。
+// 旧数据没有密钥归属时归入 KeyID="" + KeyName="未归属/历史" 的一行。
+type KeyAgg struct {
+	KeyID        string `json:"key_id"`
+	KeyName      string `json:"key_name"`
+	Unattributed bool   `json:"unattributed,omitempty"`
+	Agg
+}
+
 // Point 时序上的一个点。
 type Point struct {
 	T     string `json:"t"`
@@ -529,6 +561,7 @@ type Snapshot struct {
 	ByRealm         []KeyedAgg  `json:"by_realm"`
 	ByAccount       []KeyedAgg  `json:"by_account"`
 	ByModel         []KeyedAgg  `json:"by_model"`
+	ByKey           []KeyAgg    `json:"by_key"`
 	Series          []Point     `json:"series"`
 	CreditByAccount []CreditAgg `json:"credit_by_account"`
 	CreditByModel   []CreditAgg `json:"credit_by_model"`
@@ -563,6 +596,12 @@ type Window struct {
 	Hours int
 	From  time.Time
 	To    time.Time
+	// 归属筛选（可选；空 = 不筛）。Realm 支持 intl→global 归一与 unattributed/history；
+	// KeyID/KeyName/Key 按入口密钥身份筛选（Key = id 或名称任一匹配）。
+	Realm   string
+	KeyID   string
+	KeyName string
+	Key     string
 }
 
 // bounds 解析出实际生效的 [from, to]；零值表示该侧不设界。
@@ -642,6 +681,9 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 	daySeries := map[string]*aggAcc{}
 	creditAcctAgg := map[string]*creditAcc{}
 	creditModelAgg := map[string]*creditAcc{}
+	keyAgg := map[string]*aggAcc{}
+	keyNameAt := map[string]string{}
+	keyNameScope := map[string]string{}
 	rateCache := map[string]string{}
 
 	// 数据起点（全库最早分片）：不受窗口影响，表示"记录自何时开始"。scope 字典序
@@ -669,6 +711,9 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 				continue
 			}
 		}
+		if !bucketAttributionMatches(b, w) {
+			continue
+		}
 		matched++
 		total.add(b)
 		if btOK {
@@ -679,7 +724,22 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 		if realmAgg[b.Realm] == nil {
 			realmAgg[b.Realm] = &aggAcc{}
 		}
-		realmAgg[b.Realm].add(b)
+		realmKey := b.Realm
+		realmAgg[realmKey].add(b)
+
+		// 按入口密钥归属汇总：缺 KeyID 的旧桶归入未归属/历史；KeyName 取最新桶快照。
+		kAgg := keyAgg[b.KeyID]
+		if kAgg == nil {
+			kAgg = &aggAcc{}
+			keyAgg[b.KeyID] = kAgg
+		}
+		kAgg.add(b)
+		if b.KeyID != "" {
+			if b.KeyName != "" && (keyNameScope[b.KeyID] == "" || b.Scope >= keyNameScope[b.KeyID]) {
+				keyNameAt[b.KeyID] = b.KeyName
+				keyNameScope[b.KeyID] = b.Scope
+			}
+		}
 
 		if acctAgg[b.UID] == nil {
 			acctAgg[b.UID] = &aggAcc{}
@@ -765,12 +825,16 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 	snap := Snapshot{
 		Totals: total.finish(),
 		ByRealm: keyed(realmAgg, func(k string) (string, string) {
+			if strings.TrimSpace(k) == "" {
+				return UnattributedKeyLabel, ""
+			}
 			return k, ""
 		}),
 		ByAccount: keyed(acctAgg, func(k string) (string, string) {
 			return k, nicks[k]
 		}),
 		ByModel:         keyed(modelAgg, func(k string) (string, string) { return k, "" }),
+		ByKey:           buildKeyAgg(keyAgg, keyNameAt),
 		CreditByAccount: creditKeyed(creditAcctAgg),
 		CreditByModel:   creditKeyed(creditModelAgg),
 		Buckets:         matched,
@@ -821,6 +885,96 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 		}
 	}
 	return snap
+}
+
+// buildKeyAgg 产出按密钥汇总行；旧数据（无 KeyID）用未归属标签，有 id 无名称时
+// 回落 id（绝不显示成未知空值）。
+func buildKeyAgg(m map[string]*aggAcc, names map[string]string) []KeyAgg {
+	out := make([]KeyAgg, 0, len(m))
+	for keyID, acc := range m {
+		row := KeyAgg{KeyID: keyID, KeyName: names[keyID], Agg: acc.finish()}
+		if strings.TrimSpace(keyID) == "" {
+			row.KeyName = UnattributedKeyLabel
+			row.Unattributed = true
+		} else if strings.TrimSpace(row.KeyName) == "" {
+			row.KeyName = keyID
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TotalTokens != out[j].TotalTokens {
+			return out[i].TotalTokens > out[j].TotalTokens
+		}
+		if out[i].Requests != out[j].Requests {
+			return out[i].Requests > out[j].Requests
+		}
+		if out[i].KeyID != out[j].KeyID {
+			return out[i].KeyID < out[j].KeyID
+		}
+		return out[i].KeyName < out[j].KeyName
+	})
+	return out
+}
+
+func isUsageUnattributedToken(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "unattributed", "history", "legacy", "none", "未归属", "未归属/历史", "历史":
+		return true
+	}
+	return false
+}
+
+func usageContainsFold(haystack, needle string) bool {
+	needle = strings.TrimSpace(needle)
+	if needle == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+}
+
+func bucketAttributionMatches(b *bucket, w Window) bool {
+	if strings.TrimSpace(w.Realm) != "" {
+		want := strings.ToLower(strings.TrimSpace(w.Realm))
+		if want == "intl" {
+			want = "global"
+		}
+		ev := strings.ToLower(strings.TrimSpace(b.Realm))
+		if isUsageUnattributedToken(want) {
+			if ev != "" {
+				return false
+			}
+		} else if ev != want {
+			return false
+		}
+	}
+	if strings.TrimSpace(w.KeyID) != "" {
+		if isUsageUnattributedToken(w.KeyID) {
+			if strings.TrimSpace(b.KeyID) != "" {
+				return false
+			}
+		} else if !usageContainsFold(b.KeyID, w.KeyID) {
+			return false
+		}
+	}
+	if strings.TrimSpace(w.KeyName) != "" {
+		if isUsageUnattributedToken(w.KeyName) {
+			if strings.TrimSpace(b.KeyID) != "" {
+				return false
+			}
+		} else if !usageContainsFold(b.KeyName, w.KeyName) && !usageContainsFold(b.KeyID, w.KeyName) {
+			return false
+		}
+	}
+	if strings.TrimSpace(w.Key) != "" {
+		if isUsageUnattributedToken(w.Key) {
+			if strings.TrimSpace(b.KeyID) != "" {
+				return false
+			}
+		} else if !usageContainsFold(b.KeyID, w.Key) && !usageContainsFold(b.KeyName, w.Key) {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalUsageModel(model string) string {

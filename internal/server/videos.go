@@ -1171,6 +1171,8 @@ func (h *Handler) recordVideoUsage(st *chatStat, realm, uid, bare, modelRate, ta
 		time.Since(start).Round(time.Millisecond))
 	if h.cfg.Usage != nil {
 		h.cfg.Usage.Add(time.Now(), realm, uid, bare, usage.Delta{
+			KeyID:       st.entryKeyID,
+			KeyName:     st.entryKeyName,
 			TotalTokens: state.Tokens,
 			HasTotal:    state.Tokens > 0,
 			LatencyMs:   time.Since(start).Milliseconds(),

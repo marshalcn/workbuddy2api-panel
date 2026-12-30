@@ -24,8 +24,11 @@ import (
 // 上游 6004 响应本身通常没有 usage，所以不能把这次失败请求当成一次有 token 的
 // 成功请求。CreditSamples=0 表示没有观测到积分样本，页面必须显示「—」。
 type LimitEvent struct {
-	At            time.Time `json:"at"`
-	Realm         string    `json:"realm,omitempty"`
+	At    time.Time `json:"at"`
+	Realm string    `json:"realm,omitempty"`
+	// KeyID/KeyName 触发限流时的入口密钥归属（不落密钥原文；旧事件为空=未归属/历史）。
+	KeyID         string    `json:"key_id,omitempty"`
+	KeyName       string    `json:"key_name,omitempty"`
 	UID           string    `json:"uid,omitempty"`
 	Model         string    `json:"model"`
 	Source        string    `json:"source"`          // upstream_6004 | upstream_429 | local_quota | local_hold | pool_credit
@@ -162,6 +165,8 @@ func (t *Tracker) RecordLimitEvent(ev LimitEvent) {
 		prev.Count += ev.Count
 		prev.At = ev.At
 		prev.Realm = ev.Realm
+		prev.KeyID = ev.KeyID
+		prev.KeyName = ev.KeyName
 		prev.UID = ev.UID
 		prev.Model = ev.Model
 		prev.Source = ev.Source
@@ -210,6 +215,7 @@ func (t *Tracker) RecordLimitEvent(ev LimitEvent) {
 
 func sameLimitEventKey(a, b LimitEvent) bool {
 	return normalizeRealm(a.Realm) == normalizeRealm(b.Realm) &&
+		strings.EqualFold(strings.TrimSpace(a.KeyID), strings.TrimSpace(b.KeyID)) &&
 		strings.EqualFold(strings.TrimSpace(a.UID), strings.TrimSpace(b.UID)) &&
 		strings.EqualFold(strings.TrimSpace(a.Model), strings.TrimSpace(b.Model)) &&
 		a.Source == b.Source

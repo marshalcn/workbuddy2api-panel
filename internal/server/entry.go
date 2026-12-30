@@ -221,6 +221,9 @@ func entryErrorCode(err error) string {
 
 // resolveEntry 结合请求路径/密钥/显式声明/默认域解析入口并写回上下文。
 func (h *Handler) resolveEntry(r *http.Request, auth gatewayAuthResult) (*http.Request, error) {
+	if tr := requestTraceFrom(r); tr != nil {
+		tr.captureEntryAuth(auth.Info)
+	}
 	snap := h.loadLive()
 	pathInfo := entryPathFrom(r)
 	explicit, err := entry.ParseExplicitRealm(r.Header.Get("X-Realm"), r.URL.Query().Get("realm"))
@@ -243,7 +246,11 @@ func (h *Handler) resolveEntry(r *http.Request, auth gatewayAuthResult) (*http.R
 	info.PathExplicit = pathInfo.Realm != ""
 	info.OriginalPath = pathInfo.OriginalPath
 	info.KeyBound = res.KeyBound
-	return withEntryAuth(r, info), nil
+	r2 := withEntryAuth(r, info)
+	if tr := requestTraceFrom(r2); tr != nil {
+		tr.captureEntryAuth(info)
+	}
+	return r2, nil
 }
 
 // writeEntryError 按协议形状输出入口解析错误（400）。
