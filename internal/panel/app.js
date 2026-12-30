@@ -752,6 +752,9 @@ function go(v) {
     // 实时任务卡只在「进入本页」时启动一次；reattachQueueView 还会被 5s 全局轮询反复调用，
     // 挂在那里会让用户选的刷新间隔与「关」全部失效（见 startLiveTasks）。
     startLiveTasks();
+    if (typeof window !== 'undefined' && window.WB2AEntry && typeof window.WB2AEntry.refreshMediaTasks === 'function') {
+      window.WB2AEntry.refreshMediaTasks(true).catch(() => {});
+    }
   }
 }
 document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.view); history.replaceState(null, '', (location.search || '') + '#' + a.dataset.view); });
@@ -2839,7 +2842,8 @@ function reqMatch(e, f) {
   f = f || reqFilter;
   if (f.outcome && String(e && e.outcome || '') !== f.outcome) return false;
   if (f.q) {
-    const text = [e && e.client_ip, e && e.user_agent, e && e.model, e && e.model_eff, e && e.account, e && e.request_id]
+    const text = [e && e.client_ip, e && e.user_agent, e && e.model, e && e.model_eff, e && e.account, e && e.request_id,
+      e && e.realm, e && e.key_id, e && e.key_name]
       .filter(Boolean).join(' ').toLowerCase();
     for (const kw of f.q.toLowerCase().split(/\s+/).filter(Boolean)) {
       if (!text.includes(kw)) return false;
@@ -2871,7 +2875,7 @@ function reqModelText(e) {
    不是归档全量；转义与公式注入防护口径同 kiro2cc 的 usage CSV 导出。 */
 /* 列名 time_local：时间按浏览器本地时区输出（与表格、文件名时间戳同口径），
    不是 RFC3339 带 offset 的 UTC 时间；导出后跨机分析需自行换算。 */
-const REQ_CSV_HEADER = ['time_local', 'result', 'model', 'account', 'client_ip', 'user_agent', 'duration_ms', 'total_tokens', 'credit', 'request_id'];
+const REQ_CSV_HEADER = ['time_local', 'result', 'model', 'account', 'realm', 'key', 'client_ip', 'user_agent', 'duration_ms', 'total_tokens', 'credit', 'request_id'];
 
 /* reqCsvField RFC 4180 字段转义。guardFormula 用于模型 / UA / 账号这类来自客户端或
    上游的文本：以 = + - @ 或制表/回车开头时前置单引号，避免被 Excel / WPS 当公式执行。 */
@@ -2906,6 +2910,8 @@ function reqCsvText(rows) {
       reqCsvField(e && e.status ? String(e.status) + ' ' + resultLabel : resultLabel, false),
       reqCsvField(!model ? '' : (eff && eff !== model ? model + '->' + eff : model), true),
       reqCsvField(e && e.account, true),
+      reqCsvField(e && e.realm, false),
+      reqCsvField(e && (e.key_name || e.key_id), true),
       reqCsvField(e && e.client_ip, true),
       reqCsvField(e && e.user_agent, true),
       reqCsvField(e && e.duration_ms == null ? '' : e.duration_ms, false),
@@ -3140,6 +3146,7 @@ const CFG_MAP = {
   models_allowed: ['models', 'allowed'],
   models_aliases: ['models', 'aliases'],
   models_bare_realm: ['models', 'bare_realm'],
+  gateway_realm_fallback_enabled: ['gateway', 'realm_fallback_enabled'],
   models_merge_aliases_in_usage: ['models', 'merge_aliases_in_usage'],
   thinking_enabled: ['thinking', 'enabled'],
   thinking_default_effort: ['thinking', 'default_effort'],
@@ -3313,6 +3320,8 @@ function collectConfig() {
   for (const [name, path] of Object.entries(CFG_MAP)) {
     // models.bare_realm 已废弃：表单只读展示，不下发（避免旧值被空串/未知选项覆盖）。
     if (name === 'models_bare_realm') continue;
+    // 跨入口回退开关（#18）单独处理（见下方 gateway 块），不在通用循环里恒下发。
+    if (name === 'gateway_realm_fallback_enabled') continue;
     const el = f.elements[name];
     if (!el) continue;
     let v;
@@ -3350,6 +3359,24 @@ function collectConfig() {
       else v = raw;
     }
     if (v !== undefined) put(out, path, v);
+  }
+  // 跨入口回退开关（#18）：只在值变化时下发——「没碰过入口配置」的保存不给老配置物化
+  // gateway 节（getConfig 回显的是归一化结构，不能据其判断磁盘形状）。下发时显式保留
+  // 当前生效的 legacy_model_prefix：gateway 节一旦落盘，缺该键会被按「新配置」语义翻成
+  // false，静默关闭旧前缀兼容窗口（老配置生效值本来就是 true）。
+  {
+    const fb = f.elements['gateway_realm_fallback_enabled'];
+    if (fb && fb.type === 'checkbox') {
+      const loaded = (typeof cfgLoaded !== 'undefined' && cfgLoaded) ? cfgLoaded : null;
+      const gw = (loaded && loaded.gateway) || null;
+      const cur = !!(gw && gw.realm_fallback_enabled);
+      if (!!fb.checked !== cur) {
+        const legacy = (gw && Object.prototype.hasOwnProperty.call(gw, 'legacy_model_prefix'))
+          ? !!gw.legacy_model_prefix : true;
+        put(out, ['gateway', 'realm_fallback_enabled'], !!fb.checked);
+        put(out, ['gateway', 'legacy_model_prefix'], legacy);
+      }
+    }
   }
   // 三选一单选组 → 两个既有键（与 CFG_MAP 互不覆盖：上面只回填了 thinking.enabled）。
   // 老测试桩没有 querySelector（只铺 elements），缺省按客户端优先回填。
@@ -3777,7 +3804,12 @@ function refreshVisible() {
   }
   else if (view === 'logs') { loadOverview(true); loadLogs(); }
   else if (view === 'proxies') loadProxies(true);
-  else if (view === 'taskscenter') { loadOverview(true); reattachQueueView(); }
+  else if (view === 'taskscenter') {
+    loadOverview(true); reattachQueueView();
+    if (typeof window !== 'undefined' && window.WB2AEntry && typeof window.WB2AEntry.refreshMediaTasks === 'function') {
+      window.WB2AEntry.refreshMediaTasks(true).catch(() => {});
+    }
+  }
   // 模型限流映射页的数字是实时额度，同样只在它可见时刷；quiet=true 保住上一屏。
   else if (view === 'modellimits') { loadOverview(true); loadModelLimits(true); }
   // 模型规则页也要刷 overview（到期列吃账户快照，自动档靠这轮刷新触发）。
@@ -4624,6 +4656,7 @@ const US_DIMS = {
   account: { key: 'by_account', title: '账号', withRealm: true, withPerf: true, span: 11 },
   model: { key: 'by_model', title: '模型', withRealm: false, withPerf: false, span: 9 },
   realm: { key: 'by_realm', title: 'realm', withRealm: false, withPerf: false, span: 8 },
+  key: { key: 'by_key', title: '密钥', withRealm: false, withPerf: false, span: 8 },
 };
 
 // usSortRows 按当前排序字段降序（默认合计 Token，最大者最相关）。
@@ -4659,7 +4692,7 @@ function usTabsHtml(dims, active, counts) {
   }).join('');
 }
 
-const US_DIM_TABS = [['account', '按账号'], ['model', '按模型'], ['realm', '按域']];
+const US_DIM_TABS = [['account', '按账号'], ['model', '按模型'], ['realm', '按域'], ['key', '按密钥']];
 
 function renderUsageDim() {
   const d = usageData || {};
@@ -4669,6 +4702,7 @@ function renderUsageDim() {
     account: (d.by_account || []).length,
     model: (d.by_model || []).length,
     realm: (d.by_realm || []).length,
+    key: (d.by_key || []).length,
   });
   $('usDimHead').innerHTML = usDimHead(usDim);
   // 按模型行的官网等效成本（deepseek_ref_by_model，key 与 by_model 同口径）。
@@ -4676,9 +4710,22 @@ function renderUsageDim() {
   (d.deepseek_ref_by_model || []).forEach(r => { dsRefRows[r.key] = r; });
   $('usDimBody').innerHTML = rows.map(x => {
     const isAcct = usDim === 'account';
+    const isKey = usDim === 'key';
     const key = isAcct ? String(x.key || '').slice(0, 8) : x.key;
     // 账号行：主文本「备注 / 昵称 / uid8」三档回落，另挂 uid8 虚体保证能定位；
     // 副行只在有备注时放昵称——没备注时主文本已经是昵称，副行再写一遍是重复。
+    // 密钥行：主文本名称（无归属旧数据显式标注「未归属/历史」），副行稳定 key_id。
+    if (isKey) {
+      const kid = String(x.key_id || '').trim();
+      const klabel = x.unattributed || !kid ? '未归属/历史' : (String(x.key_name || '').trim() || kid);
+      const ksub = !kid ? '历史记录无密钥归属' : (klabel !== kid ? kid : '');
+      const realmCol = '<td class="num">' + esc(x.realm || '') + '</td>';
+      return usRow(kid || 'unattributed', ksub, x,
+        isAcct ? realmCol : '',
+        m.withPerf,
+        '<span class="us-key-name" title="' + esc(kid ? 'key_id: ' + kid : '历史记录无密钥归属') + '">' + esc(klabel) + '</span>',
+        '');
+    }
     return usRow(key,
       isAcct ? (remarkOf(x.key) ? (x.extra || '') : '') : '',
       x,
@@ -4751,8 +4798,58 @@ function renderCreditDim() {
   });
 }
 
+/* populateUsageKeyFilter 填充用量页按密钥筛选下拉：优先当前 live 密钥列表（含软删除
+   历史身份），再补本次 by_key 汇总里出现的密钥；当前所选值始终保留。历史无归属记录
+   以「unattributed」特殊值筛选（后端与 /panel/api/usage?key_id=unattributed 一致）。 */
+function populateUsageKeyFilter(d) {
+  const sel = $('usKeyFilter');
+  if (!sel) return;
+  const cur = String(sel.value || '');
+  const seen = {};
+  const opts = [];
+  let hasUnattr = false;
+  function addKey(id, name) {
+    id = String(id == null ? '' : id).trim();
+    if (!id) { hasUnattr = true; return; }
+    if (seen[id]) return;
+    const nm = String(name || '').trim() || id;
+    seen[id] = true;
+    opts.push({ id: id, name: nm });
+  }
+  try {
+    if (typeof window !== 'undefined' && window.WB2AEntry && typeof window.WB2AEntry.getKeys === 'function') {
+      const kp = window.WB2AEntry.getKeys() || {};
+      (kp.keys || []).forEach(k => addKey(k && k.id, k && k.name));
+      (kp.deleted_keys || []).forEach(k => addKey(k && k.id, k && k.name));
+    }
+  } catch (e) { /* 密钥管理数据不可用时仅用 by_key */ }
+  ((d && d.by_key) || []).forEach(r => {
+    if (!r) return;
+    if (r.unattributed || !String(r.key_id || '').trim()) hasUnattr = true;
+    else addKey(r.key_id, r.key_name);
+  });
+  let html = '<option value="">全部密钥</option>';
+  opts.forEach(o => {
+    const label = o.name + (o.name !== o.id ? ' (' + o.id + ')' : '');
+    html += '<option value="' + esc(o.id) + '"' + (o.id === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+  });
+  if (hasUnattr) {
+    html += '<option value="unattributed"' + (cur === 'unattributed' ? ' selected' : '') + '>未归属/历史</option>';
+  }
+  sel.innerHTML = html;
+  if (cur && (seen[cur] || (cur === 'unattributed' && hasUnattr))) sel.value = cur;
+}
+
 function renderUsage(d) {
   usageData = d || {};
+  if (typeof populateUsageKeyFilter === 'function') populateUsageKeyFilter(usageData);
+  const filterRealmNote = $('usRealmFilterNote');
+  if (filterRealmNote) {
+    const ar = (typeof entryCurrentRealm === 'function') ? entryCurrentRealm() : 'all';
+    filterRealmNote.textContent = ar === 'all'
+      ? '全部域（跟随顶部全局当前域视图）'
+      : ('当前域视图：' + ((typeof entryRealmLabel === 'function') ? entryRealmLabel(ar) : ar));
+  }
   const t = usageData.totals || {};
   const total = Number(t.total_tokens || 0);
   const pt = Number(t.prompt_tokens || 0);
@@ -5327,6 +5424,8 @@ async function loadUsage() {
   const q = trangeQuery('usRange', true);
   const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
   if (activeRealm !== 'all') q.set('realm', activeRealm);
+  const keySel = $('usKeyFilter');
+  if (keySel && keySel.value) q.set('key_id', keySel.value);
   try {
     // 备注取自 overview 快照；深链直接进用量页时先补一次，否则备注列全空。
     if (!overviewData) { try { await loadOverview(true); } catch (e) { /* 备注缺失不影响用量数字 */ } }
@@ -5354,6 +5453,7 @@ async function loadUsage() {
 }
 
 if ($('btnUsage')) $('btnUsage').onclick = loadUsage;
+if ($('usKeyFilter')) $('usKeyFilter').onchange = loadUsage;
 // 时间范围控件绑定：任何改动（预设切换 / 自定义起止）都重新拉一次用量。
 if ($('usRange')) trangeBind('usRange', loadUsage);
 
@@ -7637,6 +7737,7 @@ function fmtTokens(n) {
 
 /* ── 请求事件日志 (Keeper 风格大屏) ────────────────────────────────── */
 let rawEventsData = [];
+let rawEventsByKey = [];
 // eventRows 当前筛选后的行序（与表格 data-ev 下标一致）：展开上下文时按它取事件。
 let eventRows = [];
 
@@ -7655,19 +7756,70 @@ async function loadEvents() {
   try {
     const res = await api('request_logs?' + query);
     rawEventsData = res.entries || [];
+    rawEventsByKey = Array.isArray(res.by_key) ? res.by_key : [];
     populateEventFilterOptions(rawEventsData);
+    if (typeof renderEventKeySummary === 'function') renderEventKeySummary(rawEventsByKey);
     renderEventTable();
   } catch (err) {
     // 不能把失败渲染成「共 0 条事件」——归档没开和查询出错是两回事，用户得知道是哪种。
     rawEventsData = [];
+    rawEventsByKey = [];
     eventRows = [];
+    if (typeof renderEventKeySummary === 'function') renderEventKeySummary([]);
     if ($('eventBadge')) $('eventBadge').textContent = '读取失败';
-    if (tb) setHTML(tb, '<tr><td colspan="13" style="text-align:center;padding:20px;color:var(--err);">' +
+    if (tb) setHTML(tb, '<tr><td colspan="15" style="text-align:center;padding:20px;color:var(--err);">' +
       (err.status === 501 ? '请求归档未开启，事件日志不可用' : '读取失败: ' + esc(err.message || String(err))) + '</td></tr>');
   }
 }
 
+/* renderEventKeySummary 展示后端 request_logs 的 by_key 汇总（当前域/时间筛选后的
+   归档事件按密钥身份聚合）；旧数据无 key_id 的行归入「未归属/历史」。 */
+function renderEventKeySummary(rows) {
+  const box = $('eventKeySummary');
+  if (!box) return;
+  rows = Array.isArray(rows) ? rows : [];
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const html = rows.map(r => {
+    const kid = String((r && r.key_id) || '').trim();
+    const nm = (r && (r.unattributed || !kid)) ? '未归属/历史' : (String((r && r.key_name) || '').trim() || kid);
+    return '<tr data-summary-key-id="' + esc(kid) + '">' +
+      '<td>' + esc(nm) + (kid && nm !== kid ? '<div class="note">' + esc(kid) + '</div>' : '') + '</td>' +
+      '<td class="num">' + esc(String((r && r.requests) || 0)) + '</td>' +
+      '<td class="num">' + esc(String((r && r.errors) || 0)) + '</td>' +
+      '<td class="num">' + esc(formatEventNum((r && r.total_tokens) || 0)) + '</td>' +
+      '<td class="num">' + esc(String((r && r.credits) || 0)) + '</td>' +
+      '</tr>';
+  }).join('');
+  box.innerHTML = '<div class="hint">按密钥汇总（当前筛选事件）</div>' +
+    '<div class="tbl-wrap"><table class="acc event-key-summary-table"><thead><tr>' +
+    '<th>密钥</th><th class="num">请求</th><th class="num">失败</th><th class="num">Token</th><th class="num">积分</th>' +
+    '</tr></thead><tbody>' + html + '</tbody></table></div>';
+}
+
 function populateEventFilterOptions(list) {
+  const keySel = $('eventFilterKey');
+  if (keySel) {
+    const currKey = String(keySel.value || '');
+    const keys = new Map();
+    let hasUnattr = false;
+    (list || []).forEach(e => {
+      const id = String((e && e.key_id) || '').trim();
+      if (!id) { hasUnattr = true; return; }
+      const nm = String((e && e.key_name) || '').trim() || id;
+      const prev = keys.get(id);
+      if (!prev || prev === id) keys.set(id, nm);
+    });
+    let kOpt = '<option value="">全部 (' + (keys.size + (hasUnattr ? 1 : 0)) + ')</option>';
+    keys.forEach((nm, id) => {
+      kOpt += '<option value="' + esc(id) + '"' + (id === currKey ? ' selected' : '') + '>' +
+        esc(nm) + (nm !== id ? ' (' + esc(id) + ')' : '') + '</option>';
+    });
+    if (hasUnattr) {
+      kOpt += '<option value="unattributed"' + (currKey === 'unattributed' ? ' selected' : '') + '>未归属/历史</option>';
+    }
+    setHTML(keySel, kOpt);
+    if (currKey && (keys.has(currKey) || (currKey === 'unattributed' && hasUnattr))) keySel.value = currKey;
+  }
   const modelSel = $('eventFilterModel');
   const acctSel = $('eventFilterAccount');
   if (!modelSel || !acctSel) return;
@@ -7706,10 +7858,13 @@ function renderEventTable() {
   const acctFilter = ($('eventFilterAccount') && $('eventFilterAccount').value) || '';
   const statusFilter = ($('eventFilterStatus') && $('eventFilterStatus').value) || '';
   const effortFilter = ($('eventFilterEffort') && $('eventFilterEffort').value) || '';
+  const keyFilter = ($('eventFilterKey') && $('eventFilterKey').value) || '';
 
   const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
   let filtered = rawEventsData.filter(e => {
     if (activeRealm !== 'all' && String(e.realm || '') !== activeRealm) return false;
+    if (keyFilter === 'unattributed') { if (String(e.key_id || '').trim()) return false; }
+    else if (keyFilter && String(e.key_id || '').trim() !== keyFilter) return false;
     if (modelFilter && e.model !== modelFilter) return false;
     if (effortFilter && eventEffortOff(e) !== (effortFilter === 'off')) return false;
     if (acctFilter && e.account !== acctFilter) return false;
@@ -7724,7 +7879,7 @@ function renderEventTable() {
 
   eventRows = filtered;
   if (!filtered.length) {
-    setHTML(tb, '<tr><td colspan="13" style="text-align:center;padding:30px;color:var(--ink-3);">没有符合筛选条件的请求事件</td></tr>');
+    setHTML(tb, '<tr><td colspan="15" style="text-align:center;padding:30px;color:var(--ink-3);">没有符合筛选条件的请求事件</td></tr>');
     return;
   }
   const html = filtered.map((e, i) => {
@@ -7735,12 +7890,20 @@ function renderEventTable() {
     const acctRaw = e.account || '-';
     const acctClean = acctRaw.replace(/\([^)]*\)/, '');
     const mName = typeof reqModelText === 'function' ? reqModelText(e) : (e.model || '-');
-    // 落在哪个域：同名模型两域都有，裸名/前缀/映射改道后「这个请求到底打到了谁」只有
-    // realm 能答（issue #320 让用户看这一列，结果表里根本没有）。老归档行没有这个键，
-    // 不给标签也不臆测。国内版是常态，但仍标出来——不然「没标签」既可能是 cn 也可能是
-    // 升级前的行，用户没法区分。
-    const realmTag = e.realm === 'global' ? '<span class="realm-tag">国际版</span>'
-      : (e.realm ? '<span class="realm-tag">国内版</span>' : '');
+    // 域与密钥列：旧归档行缺字段时显式标「未归属/历史」，不臆测；密钥列只显示名称/id，
+    // 绝不显示密钥原文。密钥名称优先用后端按当前 live 名称刷新后的 key_name。
+    const realmVal = String(e.realm || '').trim();
+    const realmTag = (realmVal === 'global' || realmVal === 'intl')
+      ? '<span class="realm-tag">国际版 Global</span>'
+      : (realmVal === 'cn'
+        ? '<span class="realm-tag">国内版 CN</span>'
+        : '<span class="tag mute" title="历史记录无域归属">未归属/历史</span>');
+    const keyID = String(e.key_id || '').trim();
+    const keyName = String(e.key_name || '').trim() || keyID;
+    const keyCell = !keyID
+      ? '<span class="tag mute" title="历史记录无密钥归属">未归属/历史</span>'
+      : '<span class="ev-key-name" title="key_id: ' + esc(keyID) + '">' + esc(keyName) + '</span>' +
+        (keyName !== keyID ? '<div class="note">' + esc(keyID) + '</div>' : '');
     const effort = e.reasoning_effort || '';
     // 旧归档行没有这个键（不知道客户端发了什么）；新行恒有（空串 = 确认没发）。
     const hasEffortReq = 'reasoning_effort_requested' in e;
@@ -7795,8 +7958,10 @@ function renderEventTable() {
 
     return '<tr data-ev="' + i + '"' + (e.context ? ' title="点击查看请求上下文"' : '') + '>' +
       '<td class="time-cell"><div class="t-time">' + esc(tStr) + '</div><div class="t-date">' + esc(dStr) + '</div></td>' +
+      '<td class="ev-realm-cell">' + realmTag + '</td>' +
+      '<td class="ev-key-cell">' + keyCell + '</td>' +
       '<td><div class="acct-cell"><span class="acct-icon"></span><span title="' + esc(remarkLabel(acctRaw)) + '">' + esc(remarkLabel(acctRaw, acctClean)) + '</span></div></td>' +
-      '<td class="model-cell"><div class="m-name">' + esc(mName) + realmTag + '</div></td>' +
+      '<td class="model-cell"><div class="m-name">' + esc(mName) + '</div></td>' +
       '<td>' + eventEffortPill(effort, effortReq, hasEffortReq) + '</td>' +
       '<td>' + resTag + '</td>' +
       '<td><span class="req-tag">' + esc(reqProto) + '</span><div class="req-path-sub">' + esc(reqPath) + '</div></td>' +
@@ -7898,6 +8063,7 @@ if ($('eventFilterLimit')) {
   if (saved) $('eventFilterLimit').value = saved;
 }
 if ($('eventFilterEffort')) $('eventFilterEffort').onchange = renderEventTable;
+if ($('eventFilterKey')) $('eventFilterKey').onchange = renderEventTable;
 if ($('eventFilterModel')) $('eventFilterModel').onchange = renderEventTable;
 if ($('eventFilterAccount')) $('eventFilterAccount').onchange = renderEventTable;
 if ($('eventFilterStatus')) $('eventFilterStatus').onchange = () => {
@@ -7922,6 +8088,7 @@ if ($('btnEventClearLogs')) $('btnEventClearLogs').onclick = async () => {
   } finally { b.disabled = false; }
 };
 if ($('btnEventClearFilters')) $('btnEventClearFilters').onclick = () => {
+  if ($('eventFilterKey')) $('eventFilterKey').value = '';
   if ($('eventFilterModel')) $('eventFilterModel').value = '';
   if ($('eventFilterAccount')) $('eventFilterAccount').value = '';
   if ($('eventFilterStatus')) $('eventFilterStatus').value = '';

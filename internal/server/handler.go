@@ -392,6 +392,8 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("POST /v1/3d/generations", h.withAuth(h.threeDGenerations))
 	h.mux.HandleFunc("POST /v1/3d/tasks", h.withAuth(h.threeDTasks))
 	h.mux.HandleFunc("GET /v1/3d/{job_id}", h.withAuth(h.threeDTasks))
+	// 视频/3D 异步任务列表（面板任务中心与入口密钥共用）：按调用者身份过滤可见性。
+	h.mux.HandleFunc("GET /v1/media/tasks", h.withAuth(h.mediaTasks))
 	// MCP（Streamable HTTP 子集，JSON-RPC 2.0）：把本网关的媒体能力做成工具面，见 mcp.go。
 	h.mux.HandleFunc("POST /mcp", h.withAuth(h.mcpPost))
 	h.mux.HandleFunc("GET /mcp", h.withAuth(h.mcpMethodNotAllowed))

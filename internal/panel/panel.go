@@ -92,6 +92,9 @@ type Config struct {
 	// Tasks 任务历史读取源（见 internal/taskhist）；nil 时 /panel/api/tasks 返回 501。
 	// 只读：写入在 scheduler，面板只管展示。
 	Tasks *taskhist.Store
+	// MediaTasks 视频/3D 异步任务台账只读快照（由 main 注入 server Handler.MediaTasks）；
+	// nil 时 /panel/api/media_tasks 返回空列表。
+	MediaTasks func(limit int) map[string]any
 	// 主动配额扫描（见 internal/quotascan）：全部可为零值，视图随之降级。
 	QuotaScan                *quotascan.Recorder
 	RunQuotaScan             func() int
@@ -351,6 +354,7 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("POST /panel/api/request_logs/clear", p.requestLogsClear)
 	p.mux.HandleFunc("GET /panel/api/credit_history", p.creditHistory)
 	p.mux.HandleFunc("GET /panel/api/tasks", p.taskHistory)
+	p.mux.HandleFunc("GET /panel/api/media_tasks", p.mediaTasks)
 	p.mux.HandleFunc("GET /panel/api/quotascan", p.quotaScan)
 	p.mux.HandleFunc("POST /panel/api/quotascan/run", p.quotaScanRun)
 	p.mux.HandleFunc("GET /panel/api/models", p.models)

@@ -606,6 +606,13 @@ func main() {
 		Balance: bal,
 		// 任务历史（签到/活跃/旅行等一行一次真实尝试）：nil 时 /panel/api/tasks 返回 501。
 		Tasks: taskHist,
+		// 视频/3D 异步任务台账（管理面全量查看；入口密钥的可见性过滤在 /v1/media/tasks）。
+		MediaTasks: func(limit int) map[string]any {
+			if gw == nil {
+				return map[string]any{"tasks": []any{}}
+			}
+			return gw.MediaTasks(limit)
+		},
 		// 主动配额扫描：nil 时视图降级为「未启用」，手动触发返回 501。
 		QuotaScan: quotaScan,
 		// RunQuotaScan 手动跑一轮（面板按钮）。sch 为 nil 时返回 0，不报错——

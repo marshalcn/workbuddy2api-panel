@@ -438,12 +438,13 @@ const ctx = {
   renderUsage: d => { ctx.used = d; },
   renderRequestMetrics: m => { ctx.metrics = m; },
   populateEventFilterOptions: () => {},
+  renderEventKeySummary: () => {},
   renderEventTable: () => {},
   loadEvents: () => { ctx.calls.push('loadEvents'); return Promise.resolve(); },
   api: (path, opts) => { ctx.calls.push(path + '|' + ((opts && opts.body) || '')); return Promise.resolve({}); },
 };
 vm.createContext(ctx);
-vm.runInContext("'use strict';\nvar rawEventsData=[], eventRows=[];\n" + usageFn + '\n' + logsFn + '\n' + eventsFn + '\nthis.loadUsage=loadUsage; this.loadLogs=loadLogs; this.loadEvents=loadEvents;', ctx);
+vm.runInContext("'use strict';\nvar rawEventsData=[], rawEventsByKey=[], eventRows=[];\nvar usageData=null; function usTabsHtml(){return '';} function esc(x){return String(x==null?'':x);} function populateUsageKeyFilter(){}\n" + usageFn + '\n' + logsFn + '\n' + eventsFn + '\nthis.loadUsage=loadUsage; this.loadLogs=loadLogs; this.loadEvents=loadEvents;', ctx);
 (async () => {
   await ctx.loadUsage();
   assert.ok(ctx.calls.some(c => c.startsWith('usage?') && c.includes('realm=global')), 'usage 查询应带 realm: ' + JSON.stringify(ctx.calls));
@@ -1091,5 +1092,400 @@ const api = root.WB2AEntry;
 	cmd.Dir = "."
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("model rules frontend test failed: %v\n%s", err, out)
+	}
+}
+
+// #18 静态契约：配置页回退开关、日志页域/密钥列与筛选/汇总、用量按密钥维度与筛选、
+// 任务中心视频/3D 任务区块与样式断点齐全。
+func TestEntryFallbackAndObservabilityStaticContract(t *testing.T) {
+	htmlRaw, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := string(htmlRaw)
+	for _, must := range []string{
+		`id="entryFallbackBox"`, `name="gateway_realm_fallback_enabled"`,
+		"仅国际版 → 国内版", "显式入口、专属模型", "保存即热生效",
+		`id="entryMediaTasksBox"`, `id="entryMediaTasksRefresh"`, `id="entryMediaTasksBody"`,
+		`id="eventFilterKey"`, `id="eventKeySummary"`,
+		`<th style="min-width: 110px">域</th>`, `<th style="min-width: 120px">密钥</th>`,
+		`id="usKeyFilter"`, `data-dim="key"`, `id="usAttributionBar"`,
+		".entry-media-tasks-table", ".event-key-summary", "@media (max-width: 760px)",
+	} {
+		if !strings.Contains(h, must) {
+			t.Errorf("index.html 缺少 #18 契约 %q", must)
+		}
+	}
+
+	entryRaw, err := os.ReadFile("entry.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := string(entryRaw)
+	for _, must := range []string{
+		"media_tasks?limit=50", "refreshMediaTasks", "mediaTasksHTML", "未归属/历史",
+		"按当前可见性展示 · 不显示密钥原文", "data-media-task-key-id", "data-media-task-realm",
+	} {
+		if !strings.Contains(e, must) {
+			t.Errorf("entry.js 缺少 #18 契约 %q", must)
+		}
+	}
+	if strings.Contains(e, "key_masked") && strings.Contains(e, "mediaTasksHTML") &&
+		strings.Contains(e, "entry-key-plain") && strings.Index(e, "mediaTasksHTML") > 0 {
+		// 任务列表渲染函数本身不得引用密钥明文字段（reveal 明文只属于密钥管理区）。
+		start := strings.Index(e, "function mediaTasksHTML(")
+		end := strings.Index(e, "function renderMediaTasksUI(")
+		if start >= 0 && end > start {
+			if strings.Contains(e[start:end], "revealedKeys") {
+				t.Errorf("任务列表渲染不得使用 reveal 明文")
+			}
+		}
+	}
+
+	appRaw, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := string(appRaw)
+	for _, must := range []string{
+		"gateway_realm_fallback_enabled: ['gateway', 'realm_fallback_enabled']",
+		"key: { key: 'by_key', title: '密钥'", "['key', '按密钥']",
+		"populateUsageKeyFilter", "renderEventKeySummary", "res.by_key",
+		"'time_local', 'result', 'model', 'account', 'realm', 'key'",
+		"colspan=\"15\"", "keyFilter === 'unattributed'",
+	} {
+		if !strings.Contains(a, must) {
+			t.Errorf("app.js 缺少 #18 契约 %q", must)
+		}
+	}
+}
+
+// #18 行为：配置页回退开关与后端一致——老配置（无 gateway 节）关闭态不下发（不静默
+// 翻起 legacy_model_prefix 兼容窗口），开启时显式补 legacy_model_prefix:true；
+// 已有 gateway 节时半更新照常提交布尔值。
+func TestEntryFallbackToggleCollectConfig(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node 不可用")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const s = src.indexOf('const CFG_MAP');
+const e = src.indexOf('/* Go 时长字段即时校验');
+assert.ok(s >= 0 && e > s, 'CFG 区块缺失');
+function run(loaded, checked) {
+  const els = {};
+  const f = { elements: els, querySelector: () => null };
+  els['gateway_realm_fallback_enabled'] = { type: 'checkbox', checked: checked, value: '' };
+  const ctx = {
+    console, JSON, Object, String, Number, Array, Boolean, RegExp, Math, isNaN, parseFloat, encodeURIComponent, URL, Date, Promise,
+    cfgLoaded: loaded,
+    $: id => (id === 'cfgForm' ? f : (els[id] = els[id] || { type: 'text', value: '' })),
+    toast: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext("'use strict';\nvar cfgLoaded;\n" + src.slice(s, e) +
+    '\nthis.collectConfig=collectConfig; this.setLoaded=v=>{cfgLoaded=v;};', ctx);
+  ctx.setLoaded(loaded);
+  return ctx.collectConfig();
+}
+// 1) 老配置（归一化回显 gateway 缺省关闭）+ 保持关闭 → 不发 gateway 节，磁盘形状不变。
+let out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: false, legacy_model_prefix: true } }, false);
+assert.strictEqual(out.gateway, undefined, '关闭态无变化不得下发 gateway: ' + JSON.stringify(out.gateway));
+// 2) 老配置 + 开启 → 显式带 legacy_model_prefix:true（旧前缀客户端继续可用）。
+out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: false, legacy_model_prefix: true } }, true);
+assert.strictEqual(out.gateway.realm_fallback_enabled, true);
+assert.strictEqual(out.gateway.legacy_model_prefix, true, '开启回退必须保留旧前缀兼容窗口');
+// 2b) 无 gateway 节桩（异常形状）+ 开启 → 按老配置语义补 legacy_model_prefix:true。
+out = run({ listen: '127.0.0.1:7863' }, true);
+assert.strictEqual(out.gateway.realm_fallback_enabled, true);
+assert.strictEqual(out.gateway.legacy_model_prefix, true);
+// 3) 新配置（legacy_model_prefix:false）+ 关闭（改变）→ 两键都按当前生效值落盘。
+out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: true, legacy_model_prefix: false } }, false);
+assert.strictEqual(out.gateway.realm_fallback_enabled, false, '值变化时关闭要落盘');
+assert.strictEqual(out.gateway.legacy_model_prefix, false, '保留新配置自身的 legacy 语义');
+console.log('FALLBACK TOGGLE CONFIG OK');
+`
+	f, err := os.CreateTemp(t.TempDir(), "fallback-toggle-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "app.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("回退开关 collectConfig 测试失败: %v\n%s", err, out)
+	}
+}
+
+// #18 行为：请求事件表新增域列/密钥列与按密钥筛选，旧数据显式标「未归属/历史」；
+// 响应不含密钥原文；loadEvents 读取 by_key 汇总并渲染。
+func TestEntryEventsKeyAndRealmColumnsBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node 不可用")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const s = src.indexOf('function renderEventTable() {');
+const e = src.indexOf('function eventEffortPill(');
+assert.ok(s >= 0 && e > s, 'renderEventTable 区块缺失');
+const ls = src.indexOf('async function loadEvents() {');
+const le = src.indexOf('function populateEventFilterOptions(');
+assert.ok(ls >= 0 && le > ls, 'loadEvents 区块缺失');
+const SECRET = 'sk-secret-never-print';
+function makeCtx(rows, apiResp) {
+  const els = {
+    eventTableBody: { innerHTML: '' },
+    eventBadge: { textContent: '' },
+    eventKeySummary: { innerHTML: '' },
+    eventFilterKey: { value: '' },
+    eventFilterModel: { value: '' },
+    eventFilterAccount: { value: '' },
+    eventFilterStatus: { value: '' },
+    eventFilterEffort: { value: '' },
+    eventFilterLimit: { value: '100' },
+  };
+  const calls = [];
+  const ctx = {
+    console, JSON, String, Number, Array, Object, Date, Math, isNaN, encodeURIComponent, Promise, URLSearchParams,
+    els: els,
+    $: id => els[id] || null,
+    setHTML: (n, html) => { n.innerHTML = html; },
+    esc: x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+    remarkLabel: x => x,
+    formatEventNum: n => String(n || 0),
+    reqModelText: ev => (ev && ev.model) || '-',
+    eventEffortPill: () => '<span class="pill-effort">-</span>',
+    deriveEventExecutor: () => 'WorkBuddyExecutor',
+    reqMatch: () => true,
+    reqFilter: { q: '', outcome: '' },
+    eventOK: ev => !!(ev && (ev.outcome ? ev.outcome === 'success' : ev.ok)),
+    entryCurrentRealm: () => ctx.realm,
+    realm: 'all',
+    populateEventFilterOptions: () => {},
+    trangeQuery: () => { const u = new URLSearchParams(); u.set('limit', '100'); return u; },
+    api: async (p) => { calls.push(p); if (apiResp) return apiResp; return { entries: rows }; },
+    calls: calls,
+    rawEventsData: [],
+    rawEventsByKey: [],
+    eventRows: [],
+  };
+  ctx.remarkLabel = x => x;
+  vm.createContext(ctx);
+  vm.runInContext("'use strict';\nlet rawEventsData = []; let rawEventsByKey = []; let eventRows = [];\n" +
+    src.slice(ls, le) + '\n' + src.slice(s, e) +
+    '\nthis.render = renderEventTable; this.load = loadEvents; this.get = () => rawEventsData; this.byKey = () => rawEventsByKey; this.rows = () => eventRows;', ctx);
+  return ctx;
+}
+(async () => {
+  const secret = 'sk-secret-never-print';
+  const rows = [
+    { time: '2026-12-30T10:00:00Z', path: '/v1/chat/completions', model: 'glm-5.2', realm: 'cn',
+      key_id: 'k1', key_name: 'Alice', account: 'c1', status: 200, ok: true, outcome: 'success', duration_ms: 100 },
+    { time: '2026-12-30T10:01:00Z', path: '/v1/chat/completions', model: 'gpt-5.4', realm: 'global',
+      key_id: 'k2', key_name: 'Bob', account: 'g1', status: 200, ok: true, outcome: 'success', duration_ms: 120 },
+    // 旧归档行：无 realm / key 归属。
+    { time: '2026-12-30T10:02:00Z', path: '/v1/chat/completions', model: 'glm-5.2', account: 'c1',
+      status: 200, ok: true, outcome: 'success', duration_ms: 90 },
+  ];
+  const ctx = makeCtx(rows, { entries: rows, by_key: [
+    { key_id: 'k1', key_name: 'Alice', requests: 1, errors: 0, total_tokens: 10, credits: 1 },
+    { key_id: '', key_name: '未归属/历史', unattributed: true, requests: 1, errors: 0, total_tokens: 5, credits: 0 },
+  ] });
+  await ctx.load();
+  assert.deepStrictEqual(ctx.byKey().length, 2, 'loadEvents 应读取 by_key 汇总');
+  const sum = ctx.els.eventKeySummary.innerHTML;
+  assert.ok(sum.includes('按密钥汇总'), 'by_key 汇总应渲染: ' + sum);
+  assert.ok(sum.includes('Alice') && sum.includes('未归属/历史'), '汇总含当前名与未归属: ' + sum);
+  let html = ctx.els.eventTableBody.innerHTML;
+  assert.ok(html.includes('国内版 CN') && html.includes('国际版 Global'), '事件行应显示域列');
+  assert.ok(html.includes('data-ev="2"'), '旧行仍渲染');
+  assert.ok(html.includes('key_id: k1'), '密钥列 title 带稳定 id');
+  const unattrCount = (html.match(/未归属\/历史/g) || []).length;
+  assert.ok(unattrCount >= 2, '旧行的域与密钥两列都应标未归属/历史，got ' + unattrCount);
+  assert.ok(!html.includes(secret), '响应/渲染不得含密钥原文');
+  const cells = (html.match(/<td/g) || []).length / (html.match(/<tr[\s>]/g) || []).length;
+  assert.strictEqual(cells, 15, '行内列数应与 15 列表头一致，got ' + cells);
+
+  // 按密钥筛选（精确 key_id + 未归属特殊值）。
+  ctx.els.eventFilterKey.value = 'k1';
+  ctx.render();
+  html = ctx.els.eventTableBody.innerHTML;
+  assert.strictEqual((html.match(/<tr[\s>]/g) || []).length, 1, 'key_id 筛选应只剩 1 行');
+  assert.ok(html.includes('data-ev="0"') && html.includes('key_id: k1'), '保留的是 k1 行');
+  ctx.els.eventFilterKey.value = 'unattributed';
+  ctx.render();
+  html = ctx.els.eventTableBody.innerHTML;
+  assert.strictEqual((html.match(/<tr[\s>]/g) || []).length, 1, '未归属筛选应命中旧行');
+  assert.ok(html.includes('data-ev="0"'), '旧行被重新编号为 0');
+
+  // 当前域视图过滤保持（cn 视图隐藏 global 行）。
+  ctx.els.eventFilterKey.value = '';
+  ctx.realm = 'cn';
+  ctx.render();
+  html = ctx.els.eventTableBody.innerHTML;
+  assert.strictEqual((html.match(/<tr[\s>]/g) || []).length, 1, 'cn 视图只剩 cn 行（与 #13 口径一致：无域旧行按未归属处理，不在分域视图展示）');
+  ctx.realm = 'global';
+  ctx.render();
+  html = ctx.els.eventTableBody.innerHTML;
+  assert.strictEqual((html.match(/<tr[\s>]/g) || []).length, 1, 'global 视图只剩 global 行');
+  console.log('EVENTS KEY/REALM COLUMNS OK');
+
+  // 用量：按密钥维度表头/行数一致 + key_id 查询参数与下拉填充。
+  const usSliceStart = src.indexOf('function usRow');
+  const usSliceEnd = src.indexOf('/* usTabsHtml');
+  assert.ok(usSliceStart >= 0 && usSliceEnd > usSliceStart, 'usRow/US_DIMS 区块缺失');
+  const ctxu = {
+    console, JSON, String, Number, Array, Object, Math, RegExp, isNaN,
+    esc: x => String(x == null ? '' : x),
+    fmtTok: n => String(n || 0), fmtMs: n => String(n || 0), fmtRate: n => String(n || 0),
+    fmtHit: () => '50%', usMixBar: () => '',
+  };
+  vm.createContext(ctxu);
+  vm.runInContext("'use strict';\n" + src.slice(usSliceStart, usSliceEnd) +
+    '\nthis.usRow=usRow; this.usDimHead=usDimHead; this.US_DIMS=US_DIMS;', ctxu);
+  const cnt = h => (h.match(/<(td|th)\b/g) || []).length;
+  const keyRow = ctxu.usRow('k1', 'k1', { requests: 1, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, '', false, '<span>Alice</span>', '');
+  assert.strictEqual(cnt(ctxu.usDimHead('key')), cnt(keyRow), '按密钥表头与行列数一致');
+  assert.strictEqual(ctxu.US_DIMS.key.span, cnt(keyRow), '按密钥空态 colspan 与列数一致');
+
+  const lu = src.indexOf('async function loadUsage() {');
+  const lue = src.indexOf("if ($('btnUsage'))");
+  assert.ok(lu >= 0 && lue > lu, 'loadUsage 区块缺失');
+  const els2 = { usKeyFilter: { value: 'k1' } };
+  const calls2 = [];
+  const ctx2 = {
+    console, JSON, Object, Array, String, Number, Promise, URLSearchParams, encodeURIComponent,
+    esc: x => String(x == null ? '' : x),
+    $: id => (els2[id] = els2[id] || { innerHTML: '', textContent: '' }),
+    entryCurrentRealm: () => 'cn',
+    trangeQuery: () => new URLSearchParams('hours=24'),
+    loadOverview: () => Promise.resolve(),
+    warmUsageModelRates: () => Promise.resolve(),
+    renderUsage: () => {},
+    api: async (p) => { calls2.push(p); return {}; },
+  };
+  vm.createContext(ctx2);
+  vm.runInContext("'use strict';\nlet usageData=null; var overviewData={accounts:[]};\nfunction usTabsHtml(){return '';}\n" + src.slice(lu, lue) + '\nthis.loadUsage=loadUsage;', ctx2);
+  await ctx2.loadUsage();
+  assert.ok(calls2.some(c => c.startsWith('usage?') && c.includes('key_id=k1') && c.includes('realm=cn')),
+    '用量查询应带当前域与密钥筛选: ' + JSON.stringify(calls2));
+  console.log('USAGE KEY FILTER OK');
+})().catch(err => { console.error(err && err.stack || err); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "events-key-cols-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "app.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("事件/用量 Key 列行为测试失败: %v\n%s", err, out)
+	}
+}
+
+// #18 行为：任务中心视频/3D 区块按后端可见性渲染（不重造权限判定），显示域与密钥
+// 归属、旧任务标未归属/历史，失败保留上次列表且刷新重试。
+func TestEntryMediaTasksFrontendBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node 不可用")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const ids = ['entryMediaTasksBox', 'entryMediaTasksBody', 'entryMediaTasksNote', 'entryMediaTasksRefresh',
+  'entryRealmCards', 'entryDefaultCard', 'entryCurrentRealmBadge', 'entryRealmSwitch', 'entryGatewayBox',
+  'entryKeysBox', 'entryKeysList', 'entryModelRulesBox'];
+const mkEl = id => ({ id, innerHTML: '', textContent: '', hidden: false, children: [], addEventListener() {}, querySelectorAll() { return []; }, closest() { return null; } });
+const els = {};
+ids.forEach(id => { els[id] = mkEl(id); });
+let clickCount = 0;
+els['entryMediaTasksBox'].addEventListener = function (type, fn) { this._fn = fn; };
+const calls = [];
+let fail = false;
+const root = {
+  console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, RegExp, Error,
+  isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, isFinite, URLSearchParams,
+  location: { search: '', pathname: '/panel/', hash: '#taskscenter' },
+  history: { replaceState() {} },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  document: { readyState: 'loading', getElementById: id => els[id] || null, addEventListener() {}, createElement: () => mkEl('tmp') },
+  toast: () => {},
+  confirm: () => true,
+  applyEntryRealmView() {},
+  api: async (path) => {
+    calls.push(path);
+    if (path.indexOf('media_tasks') === 0) {
+      if (fail) throw new Error('HTTP 500');
+      return { ok: true, tasks: [
+        { id: 'vt-1', kind: 'video', realm: 'global', key_id: 'k1', key_name: '国际 A', model: 'minimax-video-h3', status: 'completed', credit: 57.14, credit_known: true, created: '2026-12-30T10:00:00Z' },
+        { id: 'legacy-1', kind: '3d', realm: 'cn', key_id: '', key_name: '', model: '3.1', status: 'PROCESSING', created: '2026-12-29T09:00:00Z' },
+      ], stats: { total: 2, video: 1, three_d: 1, pending: 1 } };
+    }
+    return { ok: true, realms: { cn: {}, global: {} } };
+  },
+  addEventListener() {},
+};
+root.window = root; root.globalThis = root;
+vm.createContext(root);
+vm.runInContext(fs.readFileSync('entry.js', 'utf8'), root);
+const api = root.WB2AEntry;
+(async () => {
+  await api.refreshMediaTasks(false);
+  assert.ok(calls.some(c => c === 'media_tasks?limit=50'), '应读取面板任务接口: ' + JSON.stringify(calls));
+  const html = els['entryMediaTasksBody'].innerHTML;
+  assert.ok(html.includes('vt-1') && html.includes('legacy-1'), '列表应渲染返回的任务: ' + html);
+  assert.ok(html.includes('国际版 Global') && html.includes('国内版 CN'), '任务行显示域');
+  assert.ok(html.includes('data-media-task-key-id="k1"'), '任务行带密钥身份 data 属性');
+  assert.ok(html.includes('未归属/历史'), '无归属旧任务显式标注');
+  assert.ok(html.includes('视频') && html.includes('3D'), '任务类型可见');
+  assert.ok(els['entryMediaTasksNote'].textContent.includes('2 条'), '徽标显示条数: ' + els['entryMediaTasksNote'].textContent);
+  const raw = fs.readFileSync('entry.js', 'utf8');
+  const start = raw.indexOf('function mediaTasksHTML(');
+  const end = raw.indexOf('function renderMediaTasksUI(');
+  assert.ok(!html.includes('sk-admin-secret-xyz') && !html.includes('"key":'), '渲染不得含密钥原文');
+  assert.ok(raw.slice(start, end).indexOf('k.key') < 0, '任务渲染不得读取密钥字段');
+
+  // 刷新失败：保留上次列表并显示错误，note 不被清成空。
+  fail = true;
+  let threw = false;
+  try { await api.refreshMediaTasks(false); } catch (e) { threw = true; }
+  assert.ok(threw, '非静默刷新失败应抛出');
+  assert.ok(els['entryMediaTasksBody'].innerHTML.includes('vt-1'), '失败后保留上次列表');
+  assert.ok(els['entryMediaTasksBody'].innerHTML.includes('刷新失败'), '失败提示可见');
+
+  // 空列表显示引导文案而不是错误。
+  fail = false;
+  const saved = api.getMediaTasks();
+  api.renderMediaTasksUI && null;
+  root.api = async (path) => {
+    if (path.indexOf('media_tasks') === 0) return { ok: true, tasks: [], stats: { total: 0 } };
+    return { ok: true };
+  };
+  await api.refreshMediaTasks(true);
+  assert.ok(els['entryMediaTasksBody'].innerHTML.includes('还没有视频 / 3D 任务'), '空列表提示: ' + els['entryMediaTasksBody'].innerHTML);
+  void saved;
+  console.log('MEDIA TASKS FRONTEND OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "media-tasks-frontend-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "entry.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("任务中心前端行为测试失败: %v\n%s", err, out)
 	}
 }

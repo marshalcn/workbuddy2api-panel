@@ -1547,6 +1547,30 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   .entry-model-rules-grid { grid-template-columns: minmax(0, 1fr); }
   .entry-model-rules-actions button { flex: 1; }
 }
+
+/* ── 跨入口回退开关（配置页 cfgForm 内区块，#18）────────────────────── */
+#entryFallbackBox .hint { line-height: 1.7; }
+
+/* ── 视频/3D 任务可见性列表（任务中心，entry.js 渲染，#18）───────────── */
+.entry-media-tasks-table { min-width: 860px; }
+.entry-media-tasks-table td { vertical-align: top; }
+.entry-media-tasks-table .mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.entry-media-task-key { font-weight: 600; overflow-wrap: anywhere; }
+.entry-media-task-key-cell .note { font: 11px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.entry-media-task-realm { white-space: nowrap; }
+
+/* ── 运行日志：按密钥汇总与新增列（#18）─────────────────────────────── */
+.event-key-summary { margin: 0 18px 6px; font-size: 12px; color: var(--ink-2); }
+.event-key-summary .tbl-wrap { max-height: 220px; }
+.event-key-summary-table { min-width: 640px; }
+.event-key-summary-table td, .event-key-summary-table th { padding-top: 4px; padding-bottom: 4px; }
+.ev-key-name { font-weight: 600; overflow-wrap: anywhere; }
+.ev-key-cell .note { font: 11px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.ev-realm-cell .realm-tag { margin-left: 0; }
+.us-key-name { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .event-key-summary { margin: 0 10px 6px; }
+}
 </style>
 </head>
 <body>
@@ -1912,6 +1936,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
     <!-- 任务中心：后台自动任务的进展与待办扫描/队列共用一张卡、一个列表
          （两者都是"某账号的任务进展"，只是来源不同：常驻 jobs vs 一次性队列） -->
     <section class="view" id="view-taskscenter" hidden>
+      <!-- 视频 / 3D 异步任务（#18）：台账数据按当前管理凭据可见性返回；入口密钥仅能看到同密钥/同域任务 -->
+      <div class="box" id="entryMediaTasksBox">
+        <header>
+          <h3>视频 / 3D 任务 <span class="hint" id="entryMediaTasksNote">按当前可见性展示 · 显示域与密钥归属 · 不显示密钥原文</span></h3>
+          <span class="grow"></span>
+          <button type="button" class="xs" id="entryMediaTasksRefresh">刷新任务</button>
+        </header>
+        <div id="entryMediaTasksBody"><div class="entry-loading">读取视频/3D 任务中…</div></div>
+      </div>
       <!-- 实时任务：直接向每个账号查任务表，前端定时轮询，不需要任何手动扫描。
            与下面「后台任务 / 扫描待办」互补：那两个都要有人先动一下才有内容。 -->
       <div class="box">
@@ -2185,6 +2218,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
             <button data-dim="account" class="on">按账号</button>
             <button data-dim="model">按模型</button>
             <button data-dim="realm">按域</button>
+            <button data-dim="key">按密钥</button>
           </span>
           <span class="grow"></span>
           <span class="note" id="usDimNote">—</span>
@@ -2197,6 +2231,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
             </select>
           </label>
         </header>
+        <div class="fbar" id="usAttributionBar">
+          <span class="flab">域</span>
+          <span class="note" id="usRealmFilterNote">全部域（跟随顶部全局当前域视图）</span>
+          <span class="flab">密钥</span>
+          <select id="usKeyFilter" aria-label="按密钥筛选用量">
+            <option value="">全部密钥</option>
+          </select>
+          <span class="note" id="usKeyFilterNote">按密钥汇总见「按密钥」页签；无归属历史记录归入「未归属/历史」</span>
+        </div>
         <div class="tbl-wrap">
           <table class="acc zebra">
             <thead id="usDimHead"></thead>
@@ -2951,6 +2994,17 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           </div>
         </div>
 
+        <div class="box" id="entryFallbackBox">
+          <header>
+            <h3>跨入口回退 <span class="hint">默认关闭 · 仅国际版 → 国内版</span></h3>
+          </header>
+          <div class="pad">
+            <div class="switch"><span class="lb">启用跨入口回退（国际版 → 国内版）</span>
+              <input type="checkbox" name="gateway_realm_fallback_enabled" id="gatewayRealmFallbackEnabled"></div>
+            <div class="hint" id="entryFallbackNote">默认关闭。开启后，仅未显式绑定入口的请求（未绑定域密钥、非 /cn 或 /intl 路径、无 X-Realm / ?realm=、无旧模型前缀）且模型两域都提供时，国际版（global）遇 429 / 6004 或本地无可用账号才单向回退到国内版（cn）；显式入口、专属模型、风控/参数/鉴权错误不回退；已开始输出的流不会换域重试。保存即热生效，无需重启。</div>
+          </div>
+        </div>
+
         <div class="savebar">
           <span class="grow"></span>
           <span class="restart-note" id="cfgNote"></span>
@@ -3042,8 +3096,14 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
           <div class="stats auto" id="reqStats"></div>
 
+          <div class="event-key-summary" id="eventKeySummary"></div>
+
           <div class="events-filter-bar">
-            <input id="reqQ" class="xs ev-search" type="search" placeholder="搜索 IP / UA / 模型 / 账号 / 请求 ID" aria-label="搜索请求事件">
+            <input id="reqQ" class="xs ev-search" type="search" placeholder="搜索 IP / UA / 模型 / 账号 / 密钥 / 请求 ID" aria-label="搜索请求事件">
+            <div class="events-filter-group">
+              <label for="eventFilterKey">密钥</label>
+              <select id="eventFilterKey"><option value="">全部</option></select>
+            </div>
             <div class="events-filter-group">
               <label for="eventFilterModel">模型</label>
               <select id="eventFilterModel"><option value="">全部</option></select>
@@ -3092,6 +3152,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <thead>
                 <tr>
                   <th style="min-width: 90px">时间</th>
+                  <th style="min-width: 110px">域</th>
+                  <th style="min-width: 120px">密钥</th>
                   <th style="min-width: 180px">来源</th>
                   <th style="min-width: 180px">模型</th>
                   <th style="min-width: 75px">推理强度</th>
@@ -3107,7 +3169,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                 </tr>
               </thead>
               <tbody id="eventTableBody">
-                <tr><td colspan="13" style="text-align: center; padding: 30px; color: var(--ink-3);">加载中...</td></tr>
+                <tr><td colspan="15" style="text-align: center; padding: 30px; color: var(--ink-3);">加载中...</td></tr>
               </tbody>
             </table>
           </div>

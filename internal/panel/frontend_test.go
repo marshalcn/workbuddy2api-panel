@@ -567,13 +567,14 @@ vm.runInContext("'use strict';\n" + src.slice(start, end) +
 const time = new Date(2026, 8, 28, 14, 5, 6).toISOString();
 const rows = [
   { time, status: 200, outcome: 'success', model: 'glm-5.3', account: '账号(uid8)',
+    realm: 'global', key_id: 'k1', key_name: 'Alice',
     client_ip: '203.0.113.7', user_agent: 'claude-cli/2.1.231 (external, cli)',
     duration_ms: 1250, total_tokens: 2300, credit_known: true, credit: 0.12, request_id: 'req-1' },
   { time: '', status: 0, outcome: '', model: '', account: '=SUM(A1)', client_ip: '',
     user_agent: 'a,"b"\nline', duration_ms: 0, prompt_tokens: 10, completion_tokens: 5,
     credit_known: false, request_id: '' },
   { time, status: 499, outcome: 'interrupted', model: 'global:glm-5.3', model_eff: 'glm-5.3-sg',
-    account: '+8613800000000', client_ip: '\t=cmd', user_agent: '@evil', duration_ms: 15000,
+    account: '+8613800000000', realm: 'cn', key_id: 'k9', client_ip: '\t=cmd', user_agent: '@evil', duration_ms: 15000,
     total_tokens: 0, credit_known: true, credit: 0, request_id: '-1' },
 ];
 // BOM 在 JSON 里传输不便，换成标记串后再比对
@@ -590,10 +591,10 @@ process.stdout.write(JSON.stringify({ csv: ctx.reqCsvText(rows).replace(/\uFEFF/
 	if err != nil {
 		t.Fatalf("request csv export node test failed: %v\n%s", err, out)
 	}
-	want := "<BOM>time_local,result,model,account,client_ip,user_agent,duration_ms,total_tokens,credit,request_id\r\n" +
-		"2026-09-28 14:05:06,200 成功,glm-5.3,账号(uid8),203.0.113.7,\"claude-cli/2.1.231 (external, cli)\",1250,2300,0.12,req-1\r\n" +
-		",,,\"'=SUM(A1)\",,\"a,\"\"b\"\"\nline\",0,15,,\r\n" +
-		"2026-09-28 14:05:06,499 中断,global:glm-5.3->glm-5.3-sg,\"'+8613800000000\",\"'\t=cmd\",\"'@evil\",15000,0,0,\"'-1\"\r\n"
+	want := "<BOM>time_local,result,model,account,realm,key,client_ip,user_agent,duration_ms,total_tokens,credit,request_id\r\n" +
+		"2026-09-28 14:05:06,200 成功,glm-5.3,账号(uid8),global,Alice,203.0.113.7,\"claude-cli/2.1.231 (external, cli)\",1250,2300,0.12,req-1\r\n" +
+		",,,\"'=SUM(A1)\",,,,\"a,\"\"b\"\"\nline\",0,15,,\r\n" +
+		"2026-09-28 14:05:06,499 中断,global:glm-5.3->glm-5.3-sg,\"'+8613800000000\",cn,k9,\"'\t=cmd\",\"'@evil\",15000,0,0,\"'-1\"\r\n"
 	if got := `{"csv":` + strconv.Quote(want) + `}`; strings.TrimSpace(string(out)) != got {
 		t.Fatalf("request csv=%s want %s", out, got)
 	}

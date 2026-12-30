@@ -1035,6 +1035,118 @@
       });
   }
 
+  /* ── 视频/3D 任务可见性列表（#18）────────────────────────────────────
+     数据源 /panel/api/media_tasks 由后端按当前凭据可见性返回（管理密钥看全部；
+     入口密钥只能看到同密钥/同域任务）。界面只展示归属身份（key_id/key_name），
+     绝不显示密钥原文；旧任务缺失身份时显式标「未归属/历史」。 */
+  var mediaTasksData = null;
+  var mediaTasksLoading = false;
+  var mediaTasksError = '';
+
+  function mediaTaskRealmText(realm) {
+    var r = normalizeRealm(realm, false);
+    return r ? realmLabel(r) : '未归属/历史';
+  }
+
+  function mediaTaskKeyText(t) {
+    var id = String((t && t.key_id) || '').trim();
+    if (!id) return '未归属/历史';
+    var name = String((t && t.key_name) || '').trim();
+    return name || id;
+  }
+
+  function mediaTasksHTML(data) {
+    if (mediaTasksError && !data) {
+      return '<div class="entry-error" role="alert">读取视频/3D 任务失败：' + escapeHTML(mediaTasksError) + '（点击「刷新任务」重试）</div>';
+    }
+    if (!data) {
+      return '<div class="entry-loading">读取视频/3D 任务中…</div>';
+    }
+    var tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    var errBanner = mediaTasksError
+      ? '<div class="entry-error" role="alert">刷新失败：' + escapeHTML(mediaTasksError) + '（显示上次结果）</div>'
+      : '';
+    if (!tasks.length) {
+      return errBanner + '<div class="empty"><div class="big">还没有视频 / 3D 任务</div>任务提交成功后会出现在这里；入口密钥只能看到同密钥、同域的任务</div>';
+    }
+    var rows = tasks.map(function (t) {
+      t = t || {};
+      var kind = String(t.kind || '') === '3d' ? '3D' : '视频';
+      var id = String(t.id || '');
+      var realm = String(t.realm || '');
+      var keyID = String(t.key_id || '').trim();
+      var keyName = mediaTaskKeyText(t);
+      var keyHtml = !keyID
+        ? '<span class="tag mute">未归属/历史</span>'
+        : '<span class="entry-media-task-key" title="key_id: ' + escapeHTML(keyID) + '">' + escapeHTML(keyName) + '</span>' +
+          (keyName !== keyID ? '<div class="note">' + escapeHTML(keyID) + '</div>' : '');
+      var realmHtml = '<span class="entry-media-task-realm" data-task-realm="' + escapeHTML(realm) + '">' +
+        escapeHTML(mediaTaskRealmText(realm)) + '</span>';
+      var status = String(t.status || '') || '—';
+      var credit = (t.credit_known ? fmtNum(t.credit) + ' 积分' : '—');
+      var created = '';
+      if (t.created) {
+        try {
+          var d = new Date(t.created);
+          created = isNaN(d.getTime()) ? String(t.created) : d.toLocaleString('zh-CN', { hour12: false });
+        } catch (e) { created = String(t.created); }
+      } else if (t.created_at) {
+        created = String(t.created_at);
+      }
+      return '<tr data-media-task-id="' + escapeHTML(id) + '" data-media-task-kind="' + escapeHTML(String(t.kind || '')) + '"' +
+          ' data-media-task-realm="' + escapeHTML(realm) + '" data-media-task-key-id="' + escapeHTML(keyID) + '">' +
+        '<td>' + escapeHTML(kind) + '</td>' +
+        '<td class="mono">' + escapeHTML(id) + '</td>' +
+        '<td>' + realmHtml + '</td>' +
+        '<td class="entry-media-task-key-cell">' + keyHtml + '</td>' +
+        '<td class="mono">' + escapeHTML(String(t.model || '—')) + '</td>' +
+        '<td>' + escapeHTML(status) + '</td>' +
+        '<td class="num">' + escapeHTML(credit) + '</td>' +
+        '<td>' + escapeHTML(created || '—') + '</td>' +
+        '</tr>';
+    }).join('');
+    return errBanner + '<div class="tbl-wrap"><table class="acc entry-media-tasks-table"><thead><tr>' +
+      '<th>类型</th><th>任务 ID</th><th>域</th><th>密钥</th><th>模型</th><th>状态</th><th class="num">积分</th><th>创建时间</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function renderMediaTasksUI() {
+    if (typeof document === 'undefined') return;
+    var body = document.getElementById('entryMediaTasksBody');
+    if (body) body.innerHTML = mediaTasksHTML(mediaTasksData);
+    var note = document.getElementById('entryMediaTasksNote');
+    if (note) {
+      if (mediaTasksError && !mediaTasksData) note.textContent = '读取失败';
+      else if (mediaTasksData) {
+        var tasks = Array.isArray(mediaTasksData.tasks) ? mediaTasksData.tasks : [];
+        var stats = mediaTasksData.stats || {};
+        note.textContent = tasks.length + ' 条 · 进行中 ' + Number(stats.pending || 0) + ' 条 · 按当前可见性展示 · 不显示密钥原文';
+      } else {
+        note.textContent = '读取中…';
+      }
+    }
+  }
+
+  function refreshMediaTasks(quiet) {
+    if (mediaTasksLoading) return Promise.resolve(mediaTasksData);
+    mediaTasksLoading = true;
+    return Promise.resolve()
+      .then(function () { return entryApi('media_tasks?limit=50'); })
+      .then(function (d) {
+        mediaTasksData = d || { tasks: [] };
+        mediaTasksError = '';
+        renderMediaTasksUI();
+        return mediaTasksData;
+      })
+      .catch(function (e) {
+        mediaTasksError = (e && e.message) ? e.message : '读取视频/3D 任务失败';
+        renderMediaTasksUI();
+        if (!quiet) notify('读取视频/3D 任务失败：' + mediaTasksError, 'err');
+        throw e;
+      })
+      .finally(function () { mediaTasksLoading = false; });
+  }
+
   function bindRootEvents() {
     if (typeof document === 'undefined') return;
     var keysBox = document.getElementById('entryKeysBox');
@@ -1070,6 +1182,14 @@
         if (refresh) { refreshEntryModelRules(false).catch(function () {}); return; }
         var save = t && t.closest ? t.closest('#entryModelRulesSave') : null;
         if (save) { saveEntryModelRules().catch(function () {}); }
+      });
+    }
+    var mediaBox = document.getElementById('entryMediaTasksBox');
+    if (mediaBox) {
+      mediaBox.addEventListener('click', function (ev) {
+        var t = ev.target;
+        var refresh = t && t.closest ? t.closest('#entryMediaTasksRefresh') : null;
+        if (refresh) { refreshMediaTasks(false).catch(function () {}); }
       });
     }
     var mount = document.getElementById('entryGatewayBox');
@@ -1124,8 +1244,12 @@
     refreshGatewayOverview(true).catch(function () {});
     refreshGatewayKeys(true).catch(function () {});
     refreshEntryModelRules(true).catch(function () {});
+    if (typeof document !== 'undefined' && document.getElementById('entryMediaTasksBox')) {
+      refreshMediaTasks(true).catch(function () {});
+    }
     renderEntryKeysUI();
     renderEntryModelRulesUI();
+    renderMediaTasksUI();
   }
 
   function onPanelStart() {
@@ -1133,6 +1257,9 @@
     refreshGatewayOverview(true).catch(function () {});
     refreshGatewayKeys(true).catch(function () {});
     refreshEntryModelRules(true).catch(function () {});
+    if (typeof document !== 'undefined' && document.getElementById('entryMediaTasksBox')) {
+      refreshMediaTasks(true).catch(function () {});
+    }
   }
 
   root.WB2AEntry = {
@@ -1167,6 +1294,10 @@
     parseRouteLines: parseRouteLines,
     formatRouteLines: formatRouteLines,
     getModelRules: function () { return modelRulesData; },
+    mediaTasksHTML: mediaTasksHTML,
+    renderMediaTasksUI: renderMediaTasksUI,
+    refreshMediaTasks: refreshMediaTasks,
+    getMediaTasks: function () { return mediaTasksData; },
     onPanelStart: onPanelStart
   };
 
