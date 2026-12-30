@@ -202,7 +202,13 @@ func TestModelsAllowedRejectsChatBeforeUpstream(t *testing.T) {
 		ModelsAllowed: []string{"glm-5.2"},
 	})
 	for _, model := range []string{"kimi-k3-1", "cn:kimi-k3-1", "global:kimi-k3-1"} {
-		rec := postChat(h, model)
+		req := httptest.NewRequest("POST", "/v1/chat/completions",
+			strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`))
+		if strings.HasPrefix(model, "global:") {
+			req.Header.Set("X-Realm", "global")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
 		if rec.Code != 400 {
 			t.Errorf("model %q: code=%d, want 400（body=%s）", model, rec.Code, rec.Body)
 		}

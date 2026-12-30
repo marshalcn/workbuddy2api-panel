@@ -530,11 +530,12 @@ func (h *Handler) isPanelPath(p string) bool {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	origPath := r.URL.Path
 	// 本地页面跨域（applyCORS，见文件末尾）：CORS 头必须在任何 WriteHeader 之前落，401/403 与
 	// 流式响应也要让浏览器读得到真实错误。面板 / admin 是管理面、与网关同源，
 	// 刻意不回 CORS——放开等于让同机任意网页借管理员密钥读面板数据、改配置。
 	// 预检不带凭据，直接 204；非本地来源不写头，照常落到下面的路由（浏览器读不到响应）。
-	if p := r.URL.Path; !h.isPanelPath(p) && !strings.HasPrefix(p, "/admin/") {
+	if p := origPath; !h.isPanelPath(p) && !strings.HasPrefix(p, "/admin/") {
 		if origin := r.Header.Get("Origin"); origin != "" && applyCORS(w.Header(), origin, strings.TrimSpace(h.loadLive().APIKey) != "") {
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
@@ -546,12 +547,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 流量不选号、不写日志（要的就是不再刷屏，记下来正是要被清掉的那种噪音）。
 	// /healthz 与面板（无论挂在哪）豁免：坏规则不能让探活失败触发重启，也不能把运维自己关在
 	// 门外（面板是唯一的在线恢复入口）。
-	if p := r.URL.Path; p != "/healthz" && !strings.HasPrefix(p, "/healthz/") && !h.isPanelPath(p) && h.ipBlocked(r) {
+	if p := origPath; p != "/healthz" && !strings.HasPrefix(p, "/healthz/") && !h.isPanelPath(p) && h.ipBlocked(r) {
 		writeOpenAIError(w, http.StatusForbidden, "ip_blocked", "client IP is blocked by gateway policy")
 		return
 	}
+	// 显式入口路径 /cn/... 与 /intl/...：先归一化路径再进 mux，原路径留给日志归档。
+	r = normalizeEntryPath(r)
 	if h.cfg.RequestLog != nil && r.Method == http.MethodPost && isChatEntry(r.URL.Path) {
-		trace := &requestTrace{id: reqlog.NewRequestID(), start: time.Now(), path: r.URL.Path}
+		trace := &requestTrace{id: reqlog.NewRequestID(), start: time.Now(), path: origPath}
 		if h.loadLive().RecordClientInfo {
 			trace.captureClientInfo(r)
 		}
@@ -579,7 +582,12 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}
-		next(w, withEntryAuth(r, auth.Info))
+		r2, err := h.resolveEntry(r, auth)
+		if err != nil {
+			writeEntryError(w, err, false)
+			return
+		}
+		next(w, r2)
 	}
 }
 
@@ -1500,12 +1508,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 在提示词/模型名改写之前取（那些改写不动 tools / messages[].tool_calls 子树）。
 	declaredTools := toolNamesIfPresent(body)
 
-	// realm 前缀解析（D6）：model 名可能带 "[realm:]" 前缀。剥出 realm + bareModel，
-	// bareModel 用于选号/粘性/出站 body 重写（前缀是网关侧路由协议，上游只认裸名）。
-	// 裸名 → ("cn", 原串)，CN 现状零回归。
-	realm, bareModel := resolveModel(peek.Model)
-	// bareFromClient 客户端原发名不带前缀：裸名域偏好（models.bare_realm，issue #320）
-	// 只对这类请求生效——客户端明确点名 cn:/global: 的不改写（点名就是意图）。
+	// 入口域 + 模型名解析：入口决定默认域，旧前缀 cn:/global:/intl: 按兼容开关
+	// 处理（同域剥离、跨域仅在 legacy_model_prefix 且非显式入口时允许并记 WARN）。
+	modelRes, merr := h.resolveEntryModel(r, peek.Model)
+	if merr != nil {
+		writeOpenAIError(w, http.StatusBadRequest, entryErrorCode(merr), merr.Error())
+		return
+	}
+	realm, bareModel := modelRes.Realm, modelRes.Bare
+	// bareFromClient 客户端原发名不带前缀：裸名的域路由/路由规则只对裸名请求生效。
 	bareFromClient := bareModel == peek.Model
 
 	// models.aliases 映射（issue #30）：客户端名命中映射 → 出站/选号/effort 全部
@@ -1562,6 +1573,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// 入口域目录已知时：当前域没有、另一域有的裸名直接 400，避免打到错误域
+	// 或悄悄跨域重试（目录未知时不猜，维持既有行为）。
+	if realm == entryRealm(r) {
+		if msg, ok := h.checkModelInEntryRealm(realm, bareModel); !ok {
+			writeOpenAIError(w, http.StatusBadRequest, "model_not_in_entry", msg)
+			return
+		}
+	}
 	// 模型降级（pool.model_fallback）：curModel 是**本轮实际使用**的模型，初值 = 客户端
 	// 请求的 bareModel；某账号在本轮模型上被 6004 模型级限流、且配置了等价模型时，
 	// 本账号换用等价模型重试（curModel 改指向等价模型），随后重置回 bareModel。
@@ -1574,13 +1593,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	//     一次 6004，限流页也把额度记在错模型上）。降级目标本身没被上游拒绝前不会被
 	//     冷却——applyErrorPolicy 只在**收到错误之后**才调用。
 	curModel := bareModel
-	// 裸名域偏好（issue #320）：客户端发的是裸名、别名/路由也没接管时，按
-	// models.bare_realm 重选域。默认档（空/cn）bareRealmRoute 原样返回 cn，行为零变化；
-	// 选出 global 时 realm 与粘性键都要跟上（见下方 stickyModel），出站 body 剥前缀后
-	// 上游只认裸名，不受影响。别名接管的目标自带域指向，偏好不再介入。
-	if bareFromClient && modelEcho == "" && !routed {
-		realm = h.bareRealmRoute(bareModel)
-	}
+	// models.bare_realm 已废弃：入口域是唯一权威，不再按模型名猜域/改道。
 	// poolQuotaPair：deepseek-v4.1-flash → deepseek-v4-flash 这一对额外要求「本域账号
 	// 全部处于该模型的 6004 冷却中」才降级（issue #306）。v4.1 的免费窗口是按账号 24h
 	// 各算各的，一个号用完不等于全池用完——只为它降级会把别的号还留着的额度作废。

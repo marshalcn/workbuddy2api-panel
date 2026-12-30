@@ -71,6 +71,7 @@ func routeCatalog(ids ...string) string {
 // 同时记下每次出站的主机与 body——用来断言「规则把请求打到了哪个域」。
 type routeFake struct {
 	cnCatalog     string
+	globalCatalog string
 	globalEnabled bool
 	mu            sync.Mutex
 	hosts         []string
@@ -89,10 +90,14 @@ func (f *routeFake) client() *upstream.Client {
 			f.bodies = append(f.bodies, string(raw))
 			f.mu.Unlock()
 			if r.Method == http.MethodGet {
+				body := f.cnCatalog
+				if r.URL.Host == "gl.example" && f.globalCatalog != "" {
+					body = f.globalCatalog
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(f.cnCatalog)),
+					Body:       io.NopCloser(strings.NewReader(body)),
 				}, nil
 			}
 			return &http.Response{

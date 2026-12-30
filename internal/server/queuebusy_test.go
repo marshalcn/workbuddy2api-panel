@@ -34,9 +34,11 @@ func TestChatQueueBusyWaitsThenRescues(t *testing.T) {
 		BusyRetry:   true,
 		BusyWaitMax: 50 * time.Millisecond, // 上游口径 40s，测试里压到 50ms
 	})
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)))
+	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -63,9 +65,11 @@ func TestChatQueueBusyWithoutWaitReturns429(t *testing.T) {
 		Upstream:  up,
 		MaxRotate: 1,
 	})
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)))
+	h.ServeHTTP(rec, req)
 	if rec.Code != 429 || !strings.Contains(rec.Body.String(), "upstream_busy") {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -115,8 +119,10 @@ func TestChatQueueBusyCancellationStopsWithoutSecondSubmission(t *testing.T) {
 		}
 		cancel()
 	}()
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx))
+	h.ServeHTTP(rec, req)
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("cancelled queue wait submitted %d upstream calls, want 1", got)
 	}
@@ -128,8 +134,10 @@ func TestChatQueueBusyTerminalStillReturnsRetryableResponse(t *testing.T) {
 		Pool: testPoolWith(&auth.Auth{UID: "g1", Domain: "www.workbuddy.ai", AccessToken: "a", ExpiresAt: 9999999999}), Upstream: up, MaxRotate: 1,
 		BusyRetry: true, BusyWaitMax: time.Millisecond,
 	})
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)))
+	h.ServeHTTP(rec, req)
 	if rec.Code != 429 || rec.Header().Get("Retry-After") != "40" {
 		t.Fatalf("code=%d Retry-After=%q body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
 	}

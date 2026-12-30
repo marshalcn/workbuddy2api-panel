@@ -4,9 +4,12 @@ package server
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 
+	"github.com/misakano7545/workbuddy2api-panel/internal/entry"
 	"github.com/misakano7545/workbuddy2api-panel/internal/httpauth"
 )
 
@@ -18,9 +21,34 @@ type entryAuthInfo struct {
 	KeyRealm string
 	KeyBound bool
 	Admin    bool
+	// Realm 是入口解析后的最终域（cn / global）；Source 标明它来自哪一层。
+	Realm        string
+	Source       entry.Source
+	PathRealm    string
+	PathExplicit bool
+	OriginalPath string
 }
 
 type entryAuthKey struct{}
+
+// entryPathInfo 是路径前缀归一化留下的信息（在鉴权/入口解析之前就已确定）。
+type entryPathInfo struct {
+	Realm        string
+	OriginalPath string
+}
+
+type entryPathKey struct{}
+
+func withEntryPath(r *http.Request, info entryPathInfo) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), entryPathKey{}, info))
+}
+
+func entryPathFrom(r *http.Request) entryPathInfo {
+	if info, ok := r.Context().Value(entryPathKey{}).(entryPathInfo); ok {
+		return info
+	}
+	return entryPathInfo{}
+}
 
 func withEntryAuth(r *http.Request, info entryAuthInfo) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), entryAuthKey{}, info))
@@ -97,4 +125,157 @@ func (h *Handler) authenticateAdmin(r *http.Request) gatewayAuthResult {
 // 或使用 x-api-key 携带凭据。
 func wantsAnthropicAuthError(r *http.Request) bool {
 	return r.Header.Get("x-api-key") != "" || r.Header.Get("anthropic-version") != ""
+}
+
+// normalizeEntryPath 识别 /cn/... 与 /intl/... 入口前缀并剥掉后交给既有路由。
+// 原路径保留在上下文里，日志/归档仍记录客户端实际请求的 URL。
+func normalizeEntryPath(r *http.Request) *http.Request {
+	realm, rest, ok := entry.ParseEntryPath(r.URL.Path)
+	if !ok {
+		return r
+	}
+	orig := r.URL.Path
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = rest
+	r2.URL.RawPath = ""
+	r2 = withEntryPath(r2, entryPathInfo{Realm: realm, OriginalPath: orig})
+	return r2
+}
+
+// entryRealm 返回请求入口解析后的域。未经过入口解析（如直接调用内部函数）时兜底 cn。
+func entryRealm(r *http.Request) string {
+	if info := entryAuthFrom(r); info.Realm != "" {
+		return info.Realm
+	}
+	return entry.RealmCN
+}
+
+func entryExplicitSource(src entry.Source) bool {
+	return src == entry.SourcePath || src == entry.SourceKeyBinding || src == entry.SourceExplicit
+}
+
+// entryErrorCode 把纯逻辑层错误映射到协议错误码。
+func entryErrorCode(err error) string {
+	switch {
+	case errors.Is(err, entry.ErrEntryConflict):
+		return "entry_conflict"
+	case errors.Is(err, entry.ErrInvalidRealm):
+		return "invalid_realm"
+	case errors.Is(err, entry.ErrRealmMismatch):
+		return "realm_mismatch"
+	default:
+		return "invalid_request"
+	}
+}
+
+// resolveEntry 结合请求路径/密钥/显式声明/默认域解析入口并写回上下文。
+func (h *Handler) resolveEntry(r *http.Request, auth gatewayAuthResult) (*http.Request, error) {
+	snap := h.loadLive()
+	pathInfo := entryPathFrom(r)
+	explicit, err := entry.ParseExplicitRealm(r.Header.Get("X-Realm"), r.URL.Query().Get("realm"))
+	if err != nil {
+		return r, err
+	}
+	res, err := entry.ResolveEntry(entry.EntryInput{
+		PathRealm:     pathInfo.Realm,
+		KeyRealm:      auth.Info.KeyRealm,
+		ExplicitRealm: explicit,
+		DefaultRealm:  snap.DefaultRealm,
+	})
+	if err != nil {
+		return r, err
+	}
+	info := auth.Info
+	info.Realm = res.Realm
+	info.Source = res.Source
+	info.PathRealm = res.PathRealm
+	info.PathExplicit = pathInfo.Realm != ""
+	info.OriginalPath = pathInfo.OriginalPath
+	info.KeyBound = res.KeyBound
+	return withEntryAuth(r, info), nil
+}
+
+// writeEntryError 按协议形状输出入口解析错误（400）。
+func writeEntryError(w http.ResponseWriter, err error, anthropic bool) {
+	code := entryErrorCode(err)
+	if anthropic {
+		writeAnthropicErrorCode(w, http.StatusBadRequest, "invalid_request_error", code, err.Error())
+		return
+	}
+	writeOpenAIError(w, http.StatusBadRequest, code, err.Error())
+}
+
+// resolveEntryModel 解析请求模型名：入口域决定默认域，旧前缀按兼容开关处理。
+func (h *Handler) resolveEntryModel(r *http.Request, rawModel string) (entry.ModelResolution, error) {
+	info := entryAuthFrom(r)
+	snap := h.loadLive()
+	allowCross := snap.LegacyModelPrefix && !entryExplicitSource(info.Source)
+	res, err := entry.ResolveModelName(entryRealm(r), rawModel, allowCross)
+	if err != nil {
+		return res, err
+	}
+	if res.LegacyReroute {
+		log.Printf("WARN: [server] legacy model prefix cross-realm reroute: model=%q entry_realm=%s target_realm=%s (legacy_model_prefix=true)", rawModel, entryRealm(r), res.Realm)
+	}
+	return res, nil
+}
+
+// realmKnownCatalog 只读两域模型目录缓存（不触发上游探测），用于判断模型是否
+// 属于当前入口域。返回 (名单, 是否已知)；任一域目录尚未探测/为空即视为未知。
+func (h *Handler) realmKnownCatalog(realm string) ([]string, bool) {
+	switch realm {
+	case entry.RealmGlobal:
+		if h.cfg.Upstream == nil || !h.cfg.GlobalEnabled {
+			return nil, false
+		}
+		names := h.cfg.Upstream.GlobalModelsSnapshot()
+		if len(names) == 0 {
+			return nil, false
+		}
+		return names, true
+	case entry.RealmCN:
+		infos := cachedModelsSnapshot()
+		if len(infos) == 0 {
+			return nil, false
+		}
+		ids := make([]string, 0, len(infos))
+		for _, mi := range infos {
+			ids = append(ids, mi.ID)
+		}
+		return ids, true
+	default:
+		return nil, false
+	}
+}
+
+func containsModelName(names []string, model string) bool {
+	for _, n := range names {
+		if n == model {
+			return true
+		}
+	}
+	return false
+}
+
+// checkModelInEntryRealm 已知两域目录时，若模型只在另一域存在则返回 400
+// model_not_in_entry；目录未知时保持既有行为，不做猜测也不跨域重试。
+func (h *Handler) checkModelInEntryRealm(realm, bare string) (string, bool) {
+	if realm != entry.RealmCN && realm != entry.RealmGlobal {
+		return "", true
+	}
+	own, ownKnown := h.realmKnownCatalog(realm)
+	if !ownKnown || containsModelName(own, bare) {
+		return "", true
+	}
+	otherRealm := entry.RealmGlobal
+	if realm == entry.RealmGlobal {
+		otherRealm = entry.RealmCN
+	}
+	other, otherKnown := h.realmKnownCatalog(otherRealm)
+	if !otherKnown || !containsModelName(other, bare) {
+		return "", true
+	}
+	msg := "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or /" +
+		map[string]string{entry.RealmCN: "cn", entry.RealmGlobal: "intl"}[otherRealm] + "/v1/... path instead"
+	return msg, false
 }

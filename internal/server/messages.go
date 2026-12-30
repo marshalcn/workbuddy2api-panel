@@ -32,7 +32,12 @@ func (h *Handler) withAnthropicAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid API key")
 			return
 		}
-		next(w, withEntryAuth(r, auth.Info))
+		r2, err := h.resolveEntry(r, auth)
+		if err != nil {
+			writeEntryError(w, err, true)
+			return
+		}
+		next(w, r2)
 	}
 }
 
@@ -63,7 +68,12 @@ func (h *Handler) withDualAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}
-		next(w, withEntryAuth(r, auth.Info))
+		r2, err := h.resolveEntry(r, auth)
+		if err != nil {
+			writeEntryError(w, err, wantsAnthropicAuthError(r))
+			return
+		}
+		next(w, r2)
 	}
 }
 
@@ -162,6 +172,14 @@ func writeAnthropicError(w http.ResponseWriter, status int, typ, msg string) {
 	writeJSON(w, status, map[string]any{
 		"type":  "error",
 		"error": map[string]any{"type": typ, "message": msg},
+	})
+}
+
+// writeAnthropicErrorCode 同 writeAnthropicError，额外带机器可读 code（入口/域错误）。
+func writeAnthropicErrorCode(w http.ResponseWriter, status int, typ, code, msg string) {
+	writeJSON(w, status, map[string]any{
+		"type":  "error",
+		"error": map[string]any{"type": typ, "code": code, "message": msg},
 	})
 }
 

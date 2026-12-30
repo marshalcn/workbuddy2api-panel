@@ -1522,8 +1522,10 @@ func TestChatModelForbiddenByAccountTypeReturns400(t *testing.T) {
 	)
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:gpt-5.6-sol","messages":[]}`)))
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"global:gpt-5.6-sol","messages":[]}`))
+	req.Header.Set("X-Realm", "global")
+	h.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("code=%d want 400 body=%s", rec.Code, rec.Body)
@@ -1567,8 +1569,10 @@ func TestChatModelBusyEverywhereReturns503Retryable(t *testing.T) {
 
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","messages":[]}`)))
+	req := httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","messages":[]}`))
+	req.Header.Set("X-Realm", "global")
+	h.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("code=%d want 503 body=%s", rec.Code, rec.Body)
@@ -2997,7 +3001,11 @@ func TestChatHiddenModelRejected(t *testing.T) {
 	post := func(model string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		body := []byte(`{"model":"` + model + `","messages":[]}`)
-		h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewReader(body)))
+		req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewReader(body))
+		if strings.HasPrefix(model, "global:") {
+			req.Header.Set("X-Realm", "global")
+		}
+		h.ServeHTTP(rec, req)
 		return rec
 	}
 

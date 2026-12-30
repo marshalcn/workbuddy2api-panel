@@ -356,7 +356,11 @@ func TestModelFallbackRealmPrefixedKey(t *testing.T) {
 			return map[string]string{"global:deepseek-v4.1-flash": "deepseek-v4.1-flash-sg"}
 		},
 	})
-	rec := doFallbackChat(h, "global:deepseek-v4.1-flash")
+	body := `{"model":"global:deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("X-Realm", "global")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
 
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, want 200（前缀键降级后应成功），body=%s", rec.Code, rec.Body)
