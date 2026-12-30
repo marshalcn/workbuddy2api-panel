@@ -1489,3 +1489,217 @@ const api = root.WB2AEntry;
 		t.Fatalf("任务中心前端行为测试失败: %v\n%s", err, out)
 	}
 }
+
+// 入口密钥配置生效校验与页面推荐随机生成：静态契约 + 行为（随机填入、推荐生成
+// 国内/国际两把密钥、保存后自动校验、显式校验失败展示原因、无明文落 localStorage）。
+func TestEntryKeyVerifyAndRecommendFrontend(t *testing.T) {
+	htmlRaw, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := string(htmlRaw)
+	for _, want := range []string{
+		`id="entryKeyRandom"`, `id="entryKeyRecommend"`,
+		"随机生成", "推荐生成国内/国际", "校验", "entry-key-verify", "entry-key-secret-row",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("index.html 缺少入口密钥校验/随机生成契约 %q", want)
+		}
+	}
+	jsRaw, err := os.ReadFile("entry.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(jsRaw)
+	for _, want := range []string{
+		"gateway/keys/' + encodeURIComponent(id) + '/verify", "verifyGatewayKey",
+		"randomEntryKeySecret", "fillRandomEntryKeySecret", "createRecommendedEntryKeys",
+		`data-key-act="verify"`, "entryKeyVerifyHTML", "未生效", "已生效",
+		"推荐·国内版 CN", "推荐·国际版 Global",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("entry.js 缺少入口密钥校验/随机生成逻辑 %q", want)
+		}
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function makeEnv() {
+  const els = {};
+  const mk = id => ({
+    id, value: '', checked: false, hidden: false, disabled: false, textContent: '', innerHTML: '', placeholder: '', type: 'password',
+    style: {}, focus() {}, scrollIntoView() {},
+    setAttribute() {}, classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
+  });
+  const get = id => els[id] || (els[id] = mk(id));
+  const store = Object.create(null);
+  const calls = [];
+  const toasts = [];
+  const copied = [];
+  let apiImpl = async () => ({});
+  let seed = 1;
+  const root = {
+    console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, isFinite, Uint8Array,
+    crypto: { getRandomValues(a) { for (let i = 0; i < a.length; i++) a[i] = (seed++) & 255; return a; } },
+    document: {
+      readyState: 'loading', addEventListener() {},
+      getElementById: id => get(id),
+      createElement: () => mk('tmp'),
+      body: { appendChild() {}, removeChild() {} },
+      execCommand: () => true,
+      querySelectorAll: () => [],
+    },
+    localStorage: {
+      getItem: k => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: k => { delete store[k]; },
+    },
+    location: { pathname: '/panel/', search: '', hash: '#config' },
+    history: { replaceState() {} },
+    navigator: { clipboard: { writeText: t => { copied.push(t); return Promise.resolve(); } } },
+    confirm: () => true,
+    toast: (m, c) => toasts.push([m, c]),
+    api: (path, opts) => { calls.push([path, (opts && opts.method) || 'GET', (opts && opts.body) || '']); return apiImpl(path, opts); },
+    addEventListener() {},
+  };
+  root.window = root; root.globalThis = root;
+  vm.createContext(root);
+  vm.runInContext("'use strict';\n" + src, root, { filename: 'entry.js' });
+  return { root, api: root.WB2AEntry, els, get, store, calls, toasts, setApi(fn) { apiImpl = fn; } };
+}
+const payload = (over = {}) => ({
+  ok: true,
+  admin_key: { id: '__admin__', name: '管理密钥', is_admin: true, deletable: false, masked: 'sk-a******3456' },
+  entry_keys: [
+    { id: 'k1', name: '国内', realm: 'cn', enabled: true, masked: 'sk-c******1111', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0,
+      verify: { ok: true, effective: true, effective_realm: 'cn', realm_source: 'key', bound_realm: 'cn', reason: '' } },
+    { id: 'k2', name: '国际', realm: 'global', enabled: false, masked: 'sk-g******2222', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0,
+      verify: { ok: true, effective: false, effective_realm: '', realm_source: '', bound_realm: 'global', reason: '入口密钥已停用' } },
+  ],
+  keys: [], deleted_keys: [],
+  ...(over || {}),
+});
+(async () => {
+  const env = makeEnv();
+  const api = env.api;
+
+  // 1) 随机生成：强随机格式、两次不同、填入表单并随表单提交。
+  const s1 = api.randomEntryKeySecret();
+  const s2 = api.randomEntryKeySecret();
+  assert.ok(/^sk-[0-9a-f]{48}$/.test(s1), '随机密钥格式应为 sk- + 48 hex：' + s1);
+  assert.notStrictEqual(s1, s2, '两次随机生成应不同');
+  api.openEntryKeyForm(null);
+  env.els.entryKeyName.value = '随机表单';
+  env.els.entryKeyRealm.value = 'cn';
+  const filled = api.fillRandomEntryKeySecret();
+  assert.strictEqual(env.els.entryKeySecret.value, filled, '随机生成应填入输入框');
+  assert.strictEqual(env.els.entryKeySecret.type, 'text', '随机填入后应显示明文便于复制');
+  const body = api.collectEntryKeyForm();
+  assert.strictEqual(body.key, filled, '表单收集应包含随机生成的密钥');
+
+  // 2) 列表首屏读取后端 verify 摘要：已生效/未生效原因可见，操作列有校验按钮。
+  env.setApi(async (p, o) => payload());
+  await api.refreshGatewayKeys(true);
+  let html = env.els.entryKeysList.innerHTML;
+  assert.ok(html.includes('data-key-act="verify"'), '操作列应有校验按钮');
+  assert.ok(html.includes('已生效') && html.includes('实际落域 国内版 CN'), '生效状态应展示实际落域：' + html);
+  assert.ok(html.includes('未生效：入口密钥已停用'), '停用密钥应展示未生效原因：' + html);
+
+  // 3) 显式校验：调用 /verify；失败结果更新行状态并提示。
+  let verifyPath = '';
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys/k2/verify' && o.method === 'POST') {
+      verifyPath = p;
+      return { ok: true, id: 'k2', effective: false, effective_realm: '', realm_source: '', bound_realm: 'global', reason: '未进入当前运行期鉴权注册表' };
+    }
+    return payload();
+  });
+  const vr = await api.verifyGatewayKey('k2', false);
+  assert.strictEqual(verifyPath, 'gateway/keys/k2/verify');
+  assert.strictEqual(vr.effective, false);
+  html = env.els.entryKeysList.innerHTML;
+  assert.ok(html.includes('未进入当前运行期鉴权注册表'), '显式校验失败原因应显示');
+  assert.ok(env.toasts.some(t => t[0].includes('校验未通过') && t[1] === 'err'));
+
+  // 4) 保存带随机密钥的新密钥：提交 key、保存后自动校验、明文仅在内存并可复制。
+  const createSecret = api.randomEntryKeySecret();
+  api.openEntryKeyForm(null);
+  env.els.entryKeyName.value = '新建随机';
+  env.els.entryKeySecret.value = createSecret;
+  env.els.entryKeyRealm.value = 'global';
+  env.els.entryKeyEnabled.checked = true;
+  let posted = null;
+  let verifyCalls = 0;
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys' && o.method === 'POST') {
+      posted = JSON.parse(o.body);
+      const p0 = payload();
+      const row = { id: 'k-new', name: '新建随机', realm: 'global', enabled: true, masked: 'sk-n******3333', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 };
+      p0.entry_keys.push(row);
+      p0.key = row;
+      return p0;
+    }
+    if (p === 'gateway/keys/k-new/verify' && o.method === 'POST') {
+      verifyCalls++;
+      return { ok: true, id: 'k-new', effective: true, effective_realm: 'global', realm_source: 'key', bound_realm: 'global', reason: '' };
+    }
+    return payload();
+  });
+  assert.strictEqual(await api.saveEntryKeyForm(), true);
+  assert.strictEqual(posted.key, createSecret, '应提交随机密钥');
+  assert.strictEqual(verifyCalls, 1, '保存成功后应自动校验一次');
+  html = env.els.entryKeysList.innerHTML;
+  assert.ok(html.includes(createSecret), '保存后应在内存中显示明文便于复制');
+  assert.ok(html.includes('已生效') && html.includes('实际落域 国际版 Global'));
+  assert.ok(!JSON.stringify(env.store).includes(createSecret), 'localStorage 不得保存密钥明文');
+
+  // 5) 推荐生成：一次提交国内版 + 国际版两把随机密钥，保存后自动校验并在内存显示明文。
+  const oldCalls = env.calls.length;
+  let bulkBody = null;
+  env.setApi(async (p, o) => {
+    if (p === 'gateway/keys' && o.method === 'POST') {
+      bulkBody = JSON.parse(o.body);
+      const p0 = payload();
+      p0.entry_keys.push({ id: 'k-rec-cn', name: '推荐·国内版 CN', realm: 'cn', enabled: true, masked: 'sk-r******4444', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 });
+      p0.entry_keys.push({ id: 'k-rec-gl', name: '推荐·国际版 Global', realm: 'global', enabled: true, masked: 'sk-r******5555', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 });
+      return p0;
+    }
+    if (p === 'gateway/keys/k-rec-cn/verify' && o.method === 'POST') return { ok: true, id: 'k-rec-cn', effective: true, effective_realm: 'cn', realm_source: 'key', bound_realm: 'cn', reason: '' };
+    if (p === 'gateway/keys/k-rec-gl/verify' && o.method === 'POST') return { ok: true, id: 'k-rec-gl', effective: true, effective_realm: 'global', realm_source: 'key', bound_realm: 'global', reason: '' };
+    return payload();
+  });
+  const recIDs = await api.createRecommendedEntryKeys();
+  assert.strictEqual(JSON.stringify(recIDs), JSON.stringify(['k-rec-cn', 'k-rec-gl']));
+  assert.ok(bulkBody && Array.isArray(bulkBody.keys) && bulkBody.keys.length === 2, '推荐生成应一次提交两把密钥');
+  assert.strictEqual(bulkBody.keys[0].realm, 'cn');
+  assert.strictEqual(bulkBody.keys[1].realm, 'global');
+  assert.ok(/^sk-[0-9a-f]{48}$/.test(bulkBody.keys[0].key) && /^sk-[0-9a-f]{48}$/.test(bulkBody.keys[1].key), '推荐密钥应随机生成');
+  assert.notStrictEqual(bulkBody.keys[0].key, bulkBody.keys[1].key);
+  html = env.els.entryKeysList.innerHTML;
+  assert.ok(html.includes(bulkBody.keys[0].key) && html.includes(bulkBody.keys[1].key), '推荐生成后应在内存中显示两把明文');
+  assert.ok(html.includes('推荐·国内版 CN') && html.includes('推荐·国际版 Global'));
+  const newCalls = env.calls.slice(oldCalls).map(c => c[0]);
+  assert.ok(newCalls.includes('gateway/keys/k-rec-cn/verify') && newCalls.includes('gateway/keys/k-rec-gl/verify'), '推荐生成后应自动校验两把密钥：' + JSON.stringify(newCalls));
+  assert.ok(!JSON.stringify(env.store).includes(bulkBody.keys[0].key), '推荐生成的明文不得进入 localStorage');
+  console.log('ENTRY KEY VERIFY/RECOMMEND FRONTEND OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "entry-key-verify-frontend-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "entry.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("entry key verify/recommend frontend test failed: %v\n%s", err, out)
+	}
+}

@@ -128,6 +128,7 @@ func (p *Panel) gatewayKeysPayload() map[string]any {
 			continue
 		}
 		row := gatewayKeyRow(k, false)
+		row["verify"] = p.gatewayKeyVerifyResult(k)
 		keys = append(keys, row)
 		entryKeys = append(entryKeys, row)
 	}

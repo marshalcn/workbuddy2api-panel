@@ -1513,6 +1513,12 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .entry-key-limits b { color: var(--ink-3); font-weight: 500; }
 .entry-key-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .entry-key-actions button { height: 26px; padding: 0 8px; font-size: 12px; }
+.entry-key-secret-row { display: flex; align-items: center; gap: 6px; }
+.entry-key-secret-row input { flex: 1 1 auto; min-width: 0; }
+.entry-key-secret-row button { flex: 0 0 auto; white-space: nowrap; }
+.entry-key-verify { margin-top: 4px; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; color: var(--ink-3); }
+.entry-key-verify.ok { color: var(--ok); }
+.entry-key-verify.err { color: var(--bad); }
 .entry-key-admin-row td { background: color-mix(in srgb, var(--accent-soft) 35%, transparent); }
 .entry-key-deleted { margin-top: 10px; font-size: 12px; color: var(--ink-2); }
 .entry-key-deleted summary { cursor: pointer; color: var(--ink-2); }
@@ -1521,7 +1527,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   .entry-key-form .grid2 { grid-template-columns: minmax(0, 1fr); }
   .entry-key-form-actions { justify-content: stretch; }
   .entry-key-form-actions button { flex: 1; }
-  #entryKeysBox #entryKeyAdd, #entryKeysBox #entryKeysRefresh { flex: 1 1 auto; }
+  #entryKeysBox #entryKeyAdd, #entryKeysBox #entryKeysRefresh, #entryKeysBox #entryKeyRecommend { flex: 1 1 auto; }
 }
 
 /* ── 当前域模型规则编辑器（模型与档位页，entry.js 按域读写 model_rules_config）── */
@@ -3020,13 +3026,14 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <span class="grow"></span>
           <span class="note" id="entryKeysNote">—</span>
           <button type="button" class="xs" id="entryKeysRefresh" title="刷新入口密钥列表">刷新</button>
+          <button type="button" class="xs" id="entryKeyRecommend" title="一键随机生成国内版 + 国际版推荐入口密钥">推荐生成国内/国际</button>
           <button type="button" class="xs primary" id="entryKeyAdd" title="新建一把入口密钥">新建入口密钥</button>
         </header>
         <div class="pad">
           <div class="entry-key-hint">
             <span class="entry-badge entry-badge-admin">管理密钥</span>
             （配置文件 <code>api_key</code> / 环境变量 <code>WB2A_API_KEY</code>）在列表中只读标记，<b>不可删除</b>、不可通过入口密钥 API 修改；配置了入口密钥时请至少保留一个有效管理密钥。
-            <br>入口地址：<code>/v1</code>（按密钥绑定域 / 默认域）、<code>/cn/v1</code>（国内版 CN）、<code>/intl/v1</code>（国际版 Global）。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。
+            <br>入口地址：<code>/v1</code>（按密钥绑定域 / 默认域）、<code>/cn/v1</code>（国内版 CN）、<code>/intl/v1</code>（国际版 Global）。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。每行「校验」用当前运行期配置模拟鉴权与入口域解析，确认密钥是否生效及实际落域（不触达上游、不扣费）。
           </div>
           <div id="entryKeyFormWrap" hidden>
             <form id="entryKeyForm" class="entry-key-form" autocomplete="off">
@@ -3035,8 +3042,11 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                 <label class="fld"><span class="lb">名称</span>
                   <input id="entryKeyName" name="entry_key_name" maxlength="120" placeholder="例如：团队 A / 国际客户端"></label>
                 <label class="fld"><span class="lb">密钥（人工指定可选）</span>
-                  <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空自动生成高强度密钥">
-                  <span class="hint" id="entryKeySecretHint">留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白）。</span></label>
+                  <div class="entry-key-secret-row">
+                    <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空自动生成高强度密钥">
+                    <button type="button" class="xs" id="entryKeyRandom" title="用浏览器安全随机数生成高强度密钥并填入">随机生成</button>
+                  </div>
+                  <span class="hint" id="entryKeySecretHint">留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白），或点「随机生成」先填入再保存。</span></label>
                 <label class="fld"><span class="lb">绑定域</span>
                   <select id="entryKeyRealm" name="entry_key_realm">
                     <option value="">跟随默认域</option>

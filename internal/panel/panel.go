@@ -458,6 +458,7 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("PATCH /panel/api/gateway/keys/{id}", p.updateGatewayKey)
 	p.mux.HandleFunc("DELETE /panel/api/gateway/keys/{id}", p.deleteGatewayKey)
 	p.mux.HandleFunc("POST /panel/api/gateway/keys/{id}/reveal", p.revealGatewayKey)
+	p.mux.HandleFunc("POST /panel/api/gateway/keys/{id}/verify", p.verifyGatewayKey)
 	p.mux.HandleFunc("GET /panel/api/update", p.updateStatus)
 	p.mux.HandleFunc("POST /panel/api/update/check", p.checkUpdate)
 	p.mux.HandleFunc("POST /panel/api/update/install", p.installUpdate)
