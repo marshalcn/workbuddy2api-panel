@@ -239,8 +239,8 @@ func TestFillMissingGatewayKeysKeepsLegacyCompatTrueForOldConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(added, "gateway.default_realm") || !slices.Contains(added, "gateway.legacy_model_prefix") {
-		t.Fatalf("应补齐 gateway 键: %v", added)
+	if !slices.Contains(added, "gateway") {
+		t.Fatalf("应补齐 gateway 节: %v", added)
 	}
 	raw, _ := os.ReadFile(path)
 	var m map[string]any
