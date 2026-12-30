@@ -45,6 +45,126 @@ let reqRangeState = null; // 请求记录的时间范围（用量页的见 trang
 
 const $ = id => document.getElementById(id);
 
+/* ── 入口化全局视图桥接（#13）──────────────────────────────────────────
+   entry.js 持有 currentRealm（'all' | 'cn' | 'global'，URL ?realm= + localStorage
+   wb2a.realm 双向同步）；这里只做少量页面钩子：读取当前域、把既有页面筛选器状态
+   对齐到全局视图、给只读 API 带上 realm 参数。所有 helper 都容忍 entry.js 尚未加载
+   或测试只切取函数片段时缺失（回落到 'all'），不破坏既有页面行为。 */
+function entryRealmValue(raw) {
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (s === 'intl' || s === 'global') return 'global';
+  if (s === 'cn') return 'cn';
+  return 'all';
+}
+function entryCurrentRealm() {
+  try {
+    if (window.WB2AEntry && typeof window.WB2AEntry.getCurrentRealm === 'function') {
+      return entryRealmValue(window.WB2AEntry.getCurrentRealm());
+    }
+  } catch (e) { /* fall through */ }
+  try {
+    const stored = localStorage.getItem('wb2a.realm');
+    if (stored) return entryRealmValue(stored);
+  } catch (e2) { /* ignore */ }
+  return 'all';
+}
+function entryRealmLabel(realm) {
+  const r = entryRealmValue(realm);
+  if (r === 'cn') return '国内版 CN';
+  if (r === 'global') return '国际版 Global';
+  return '全部';
+}
+function entryRealmQueryString(prefix) {
+  const r = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  if (r === 'all') return '';
+  return (prefix || '&') + 'realm=' + encodeURIComponent(r);
+}
+function entryAccountRealm(s) { return (s && s.realm === 'global') ? 'global' : 'cn'; }
+function entryAccountMatchesRealm(s) {
+  const r = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  return r === 'all' || entryAccountRealm(s) === r;
+}
+function entryModelMatchesRealm(model) {
+  const r = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  if (r === 'all') return true;
+  const id = String(model == null ? '' : model);
+  if (id.startsWith('global:')) return r === 'global';
+  if (id.startsWith('cn:')) return r === 'cn';
+  // 裸名（新口径）没有域前缀：按当前域展示；若模型对象带 realm 字段以它为准。
+  if (model && typeof model === 'object' && model.realm) return entryRealmValue(model.realm) === r;
+  return true;
+}
+function entryRuleMatchesRealm(rule) {
+  const r = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  if (r === 'all') return true;
+  const models = Array.isArray(rule && rule.models) ? rule.models.map(String) : [];
+  if (!models.length) return true; // 共享/空规则保持可见
+  let bare = false, cur = false;
+  for (const m of models) {
+    if (m.startsWith('cn:')) { if (r === 'cn') cur = true; }
+    else if (m.startsWith('global:')) { if (r === 'global') cur = true; }
+    else bare = true;
+  }
+  return cur || bare;
+}
+function entrySyncRealmFilterState() {
+  const r = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  if (typeof accRealmFilter !== 'undefined') accRealmFilter = r;
+  if (typeof cfgRealmFilter !== 'undefined') cfgRealmFilter = r;
+  if (typeof mdFilter !== 'undefined') mdFilter.realm = r === 'all' ? '' : r;
+  if (typeof mrlRealm !== 'undefined') mrlRealm = r;
+  const mdSel = $('mdRealm');
+  if (mdSel) mdSel.value = r === 'all' ? '' : r;
+}
+function applyEntryRealmView(realm, opts) {
+  const r = (typeof entryRealmValue === 'function' ? entryRealmValue(realm) : 'all');
+  const initial = !!(opts && opts.initial);
+  if (typeof accRealmFilter !== 'undefined') {
+    accRealmFilter = r;
+    if ((typeof overviewData !== 'undefined' && overviewData) || (typeof lastAccountsList !== 'undefined' && lastAccountsList.length)) {
+      if (typeof renderAccounts === 'function') renderAccounts(typeof lastAccountsList !== 'undefined' ? lastAccountsList : []);
+    }
+  }
+  if (typeof cfgRealmFilter !== 'undefined') {
+    cfgRealmFilter = r;
+    if (typeof applyCfgRealmFilter === 'function') applyCfgRealmFilter();
+  }
+  if (typeof mdFilter !== 'undefined') {
+    mdFilter.realm = r === 'all' ? '' : r;
+    const mdSel = $('mdRealm');
+    if (mdSel) mdSel.value = mdFilter.realm;
+    if (r === 'all' || r === 'cn' || r === 'global') {
+      if (typeof mdAll !== 'undefined' && mdAll.length && typeof renderModels === 'function') renderModels();
+    }
+  }
+  if (typeof mrRules !== 'undefined') {
+    if (typeof renderRuleList === 'function' && $('mrRuleList')) renderRuleList();
+    if (typeof renderRuleAccounts === 'function' && $('mrAccBody')) renderRuleAccounts();
+    if (typeof renderRulePick === 'function' && $('rulePick') && $('ruleVeil') && $('ruleVeil').classList && $('ruleVeil').classList.contains('on')) renderRulePick();
+  }
+  if (typeof mrlRealm !== 'undefined') {
+    mrlRealm = r;
+    if (typeof syncMrlRealmOptions === 'function' && $('mrlRealm')) syncMrlRealmOptions();
+    if (typeof mrlView !== 'undefined' && mrlView) {
+      if (typeof renderMrlSummary === 'function') renderMrlSummary();
+      if (typeof renderMrlRows === 'function') renderMrlRows();
+      if (typeof renderMrlEvents === 'function') renderMrlEvents();
+    }
+  }
+  if (!initial && typeof view !== 'undefined') {
+    if (view === 'usage' && typeof loadUsage === 'function') loadUsage();
+    else if (view === 'logs' && typeof loadLogs === 'function') loadLogs();
+    else if (view === 'modellimits' && typeof loadModelLimits === 'function') loadModelLimits(true);
+    else if (view === 'models' && typeof loadModels === 'function') {
+      if (typeof mdAll !== 'undefined' && mdAll.length) renderModels(); else loadModels();
+    } else if (view === 'modelrules' && typeof mrLoadCatalog === 'function') {
+      // 目录可能已缓存：按域重载时清缓存再拉（保留规则/账号筛选）。
+      if (typeof mrCatalog !== 'undefined') mrCatalog = null;
+      if (typeof renderRulePick === 'function' && $('ruleVeil') && $('ruleVeil').classList && $('ruleVeil').classList.contains('on')) mrLoadCatalog().then(() => renderRulePick());
+    }
+  }
+}
+
 /* ── 主题 ─────────────────────────────────────────────────────────── */
 /* 三态：跟随系统 → 浅色 → 深色 → 跟随系统（页面按钮的 title 同步显示当前态）。
    每次点击都切换可见外观；「跟随系统」是唯一会被存成 auto（删键）的态。 */
@@ -600,6 +720,7 @@ $('btnLogout').onclick = () => {
 /* ── 路由 ─────────────────────────────────────────────────────────── */
 const TITLES = { accounts: '账号池', proxies: '代理池', usage: '用量', packages: '积分构成', balhist: '余额趋势', quotascan: '额度扫描', taskscenter: '任务中心', models: '模型与档位', agents: '客户端接入', config: '配置', events: '运行日志', logs: '运行日志', modelrules: '模型规则', modellimits: '模型限流映射' };
 function go(v) {
+  if (typeof entrySyncRealmFilterState === 'function') entrySyncRealmFilterState();
   if (v === 'events') {
     v = 'logs';
     if (typeof setLogTab === 'function') setLogTab('events', false);
@@ -633,7 +754,7 @@ function go(v) {
     startLiveTasks();
   }
 }
-document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.view); history.replaceState(null, '', '#' + a.dataset.view); });
+document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.view); history.replaceState(null, '', (location.search || '') + '#' + a.dataset.view); });
 /* 首次进入延到本轮脚本求值之后再 go()。
    原因：go() 会同步触发视图的数据加载（loadUsage/loadLogs/loadPackages…），而这些
    函数读到的模块级 let/const（usageRateWarmAt、PK_* 等）在文件后半段才初始化——
@@ -1538,6 +1659,10 @@ if ($('accRealmTabs')) {
     if (!btn) return;
     const r = btn.dataset.realm;
     if (r === accRealmFilter) return;
+    if (window.WB2AEntry && typeof window.WB2AEntry.setCurrentRealm === 'function') {
+      window.WB2AEntry.setCurrentRealm(r);
+      return;
+    }
     accRealmFilter = r;
     renderAccounts(lastAccountsList);
   });
@@ -1796,12 +1921,18 @@ async function loadModels(force) {
     // 可用性标签不额外发推理请求，只用模型锁和最近真实请求结果合成。
     // force=true（「重新获取」按钮）：带 refresh=1 让后端清掉 global 目录 1h 缓存，
     // 真正重新问一次上游，否则点多少次都是同一份缓存（issue #216 现象 3）。
+    const mr = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+    const mq = new URLSearchParams();
+    if (force) mq.set('refresh', '1');
+    if (mr !== 'all') mq.set('realm', mr);
+    const mSuffix = mq.toString() ? '?' + mq.toString() : '';
+    const rmSuffix = mr !== 'all' ? '?realm=' + encodeURIComponent(mr) : '';
     const [d, pr, st, rm, us] = await Promise.all([
-      api('models' + (force ? '?refresh=1' : '')),
+      api('models' + mSuffix),
       api('model_probes').catch(() => ({})),
       api('overview').catch(() => ({})),
-      api('request_metrics').catch(() => ({})),
-      api('usage?hours=24').catch(() => ({})),
+      api('request_metrics' + rmSuffix).catch(() => ({})),
+      api('usage?hours=24' + (mr !== 'all' ? '&realm=' + encodeURIComponent(mr) : '')).catch(() => ({})),
     ]);
     mdAll = d.models || [];
     mdProbes = pr.probes || {};
@@ -1864,7 +1995,12 @@ function mdMatch(m, f) {
       if (!text.includes(kw)) return false;
     }
   }
-  if (f.realm && !String(m.id || '').startsWith(f.realm + ':')) return false;
+  if (f.realm) {
+    const id = String(m.id || '');
+    const mr = (m && m.realm) ? String(m.realm) : '';
+    if (mr) { if (mr !== f.realm) return false; }
+    else if (id.startsWith('cn:') || id.startsWith('global:')) { if (!id.startsWith(f.realm + ':')) return false; }
+  }
   if (f.cap === 'tool' && !m.supports_tool_call) return false;
   if (f.cap === 'vision' && !m.supports_images) return false;
   if (f.cap === 'reasoning' && !m.supports_reasoning) return false;
@@ -2235,6 +2371,10 @@ for (const [id, key] of [['mdRealm', 'realm'], ['mdCap', 'cap'], ['mdEffort', 'e
   el.onchange = () => {
     mdFilter[key] = el.value;
     if (key === 'sort') prefSet('mdSort', el.value === 'default' ? '' : el.value);
+    if (key === 'realm' && window.WB2AEntry && typeof window.WB2AEntry.setCurrentRealm === 'function') {
+      window.WB2AEntry.setCurrentRealm(el.value || 'all');
+      mdFilter.realm = el.value;
+    }
     renderModels();
   };
 }
@@ -2291,8 +2431,10 @@ function logLevel(text) {
 async function loadLogs() {
   try {
     if (logTab === 'events') {
+      const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+      const rmq = '?recent=0' + (activeRealm !== 'all' ? '&realm=' + encodeURIComponent(activeRealm) : '');
       await Promise.all([
-        api('request_metrics?recent=0').then(renderRequestMetrics).catch(() => renderRequestMetrics({})),
+        api('request_metrics' + rmq).then(renderRequestMetrics).catch(() => renderRequestMetrics({})),
         loadEvents(),
       ]);
       return;
@@ -3014,6 +3156,7 @@ async function loadConfig() {
     if ((d.model_rule_warnings || []).length) cfgNotes.push(d.model_rule_warnings.join('；'));
     $('cfgNote').textContent = cfgNotes.join('；');
     refreshEffortDowngradeNote(); // 回填后按当前值算一次降级提示
+    if (typeof applyCfgRealmFilter === 'function') applyCfgRealmFilter();
     loadCacheStats(); // 配置页顺带刷新模型缓存时间统计（失败不影响配置回填）
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
 }
@@ -3226,7 +3369,11 @@ if ($('cfgRealmTabs')) {
   $('cfgRealmTabs').addEventListener('click', ev => {
     const btn = ev.target.closest('button[data-realm]');
     if (!btn) return;
-    cfgRealmFilter = btn.dataset.realm;
+    const r = btn.dataset.realm;
+    if (window.WB2AEntry && typeof window.WB2AEntry.setCurrentRealm === 'function') {
+      window.WB2AEntry.setCurrentRealm(r);
+    }
+    cfgRealmFilter = r;
     applyCfgRealmFilter();
   });
   applyCfgRealmFilter();
@@ -5125,6 +5272,8 @@ async function warmUsageModelRates() {
 
 async function loadUsage() {
   const q = trangeQuery('usRange', true);
+  const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+  if (activeRealm !== 'all') q.set('realm', activeRealm);
   try {
     // 备注取自 overview 快照；深链直接进用量页时先补一次，否则备注列全空。
     if (!overviewData) { try { await loadOverview(true); } catch (e) { /* 备注缺失不影响用量数字 */ } }
@@ -7441,10 +7590,13 @@ let eventRows = [];
 async function loadEvents() {
   const tb = $('eventTableBody');
   const limit = ($('eventFilterLimit') && $('eventFilterLimit').value) || 100;
+  const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
   let query = 'limit=' + limit;
+  if (activeRealm !== 'all') query += '&realm=' + encodeURIComponent(activeRealm);
   if (typeof trangeQuery === 'function') {
     const rq = trangeQuery('reqRange', false);
     rq.set('limit', limit);
+    if (activeRealm !== 'all') rq.set('realm', activeRealm);
     query = rq.toString();
   }
   try {
@@ -7502,7 +7654,9 @@ function renderEventTable() {
   const statusFilter = ($('eventFilterStatus') && $('eventFilterStatus').value) || '';
   const effortFilter = ($('eventFilterEffort') && $('eventFilterEffort').value) || '';
 
+  const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
   let filtered = rawEventsData.filter(e => {
+    if (activeRealm !== 'all' && String(e.realm || '') !== activeRealm) return false;
     if (modelFilter && e.model !== modelFilter) return false;
     if (effortFilter && eventEffortOff(e) !== (effortFilter === 'off')) return false;
     if (acctFilter && e.account !== acctFilter) return false;
@@ -8161,12 +8315,16 @@ async function loadModelRules() {
 
 function renderRuleList() {
   const box = $('mrRuleList');
-  $('mrRuleNote').textContent = mrRules.length ? mrRules.length + ' 条' : '';
-  if (!mrRules.length) {
-    box.innerHTML = '<div class="empty"><div class="big">还没有规则</div>新建一条，勾一批模型，再挂到账号上</div>';
+  const allRules = Array.isArray(mrRules) ? mrRules : [];
+  const visibleRules = (typeof entryRuleMatchesRealm === 'function') ? allRules.filter(entryRuleMatchesRealm) : allRules;
+  $('mrRuleNote').textContent = !allRules.length ? ''
+    : (visibleRules.length === allRules.length ? allRules.length + ' 条' : visibleRules.length + ' / ' + allRules.length + ' 条');
+  if (!visibleRules.length) {
+    box.innerHTML = '<div class="empty"><div class="big">' + (allRules.length ? '当前视图下没有规则' : '还没有规则') + '</div>'
+      + (allRules.length ? '可切换顶部域视图查看其它域规则；无域前缀的共享规则始终显示' : '新建一条，勾一批模型，再挂到账号上') + '</div>';
     return;
   }
-  box.innerHTML = mrRules.map(r => {
+  box.innerHTML = visibleRules.map(r => {
     const deny = r.mode !== 'allow';
     const chips = r.models.slice(0, 10).map(m => '<span class="chip">' + esc(m) + '</span>').join('');
     const more = r.models.length > 10 ? '<span class="chip mute">+' + (r.models.length - 10) + '</span>' : '';
@@ -8451,7 +8609,8 @@ function renderMrStatusHead(list) {
 
 function renderRuleAccounts() {
   const tb = $('mrAccBody');
-  const list = ((overviewData && overviewData.accounts) || []).slice().sort((a, b) => String(a.uid).localeCompare(String(b.uid)));
+  let list = ((overviewData && overviewData.accounts) || []).slice().sort((a, b) => String(a.uid).localeCompare(String(b.uid)));
+  if (typeof entryAccountMatchesRealm === 'function') list = list.filter(entryAccountMatchesRealm);
   const byId = new Map(mrRules.map(r => [r.id, r]));
   $('mrAccNote').textContent = list.length ? list.length + ' 个账号' : '';
   renderMrExpHead(list);
@@ -8505,7 +8664,8 @@ async function openRuleDlg(rule) {
 
 function renderRulePick() {
   const q = ($('ruleQ').value || '').trim().toLowerCase();
-  const cat = mrCatalog || [];
+  let cat = mrCatalog || [];
+  if (typeof entryModelMatchesRealm === 'function') cat = cat.filter(m => entryModelMatchesRealm(m.key));
   const list = q ? cat.filter(m => m.key.toLowerCase().includes(q) || String(m.label).toLowerCase().includes(q)) : cat;
   const box = $('rulePick');
   if (!list.length) {
@@ -9200,7 +9360,10 @@ function renderMrlSummary() {
   const v = mrlView;
   if (!v) { box.innerHTML = ''; return; }
   const summary = v.summary || {};
-  const realms = (v.realms && v.realms.length) ? v.realms.slice() : Object.keys(summary);
+  let realms = (v.realms && v.realms.length) ? v.realms.slice() : Object.keys(summary);
+  if (typeof mrlRealm !== 'undefined' && mrlRealm !== 'all') {
+    realms = realms.filter(r => String(r) === String(mrlRealm));
+  }
   const cards = realms.map(r => mrlSummaryCard(r, summary[r] || {}));
   cards.push(mrlTotalsCard(v.totals || {}));
   box.innerHTML = cards.join('');
@@ -9284,7 +9447,10 @@ function renderMrlRows() {
   }
   mrlRows = mrlFilteredRows();
   const gen = mrlView.generated ? fmtLocalDateTime(parseAPITime(mrlView.generated)) : '';
-  $('mrlTblNote').textContent = (mrlRows.length === total ? String(total) + ' 个模型' : String(mrlRows.length) + ' / ' + String(total) + ' 个模型') +
+  const realmFiltered = (typeof mrlRealm !== 'undefined' && mrlRealm !== 'all');
+  $('mrlTblNote').textContent = (realmFiltered
+      ? String(mrlRows.length) + ' 个模型（' + mrlRealmLabel(mrlRealm) + '）'
+      : (mrlRows.length === total ? String(total) + ' 个模型' : String(mrlRows.length) + ' / ' + String(total) + ' 个模型')) +
     (gen ? ' · 生成于 ' + gen : '');
   if (!mrlRows.length) {
     tb.innerHTML = '<tr><td colspan="10"><div class="empty"><div class="big">没有匹配的模型</div>换个筛选条件，或点「刷新」重新取一次</div></td></tr>';
@@ -9409,7 +9575,11 @@ async function loadModelLimits(quiet) {
   if (!quiet && !mrlView && tb) tb.innerHTML = '<tr><td colspan="10"><div class="empty"><div class="big">读取中…</div></div></td></tr>';
   let d;
   try {
-    d = await api('model_limits' + (quiet ? '' : '?refresh=1'));
+    const activeRealm = (typeof entryCurrentRealm === 'function' ? entryCurrentRealm() : 'all');
+    const parts = [];
+    if (!quiet) parts.push('refresh=1');
+    if (activeRealm !== 'all') parts.push('realm=' + encodeURIComponent(activeRealm));
+    d = await api('model_limits' + (parts.length ? '?' + parts.join('&') : ''));
   } catch (e) {
     if (!quiet && tb) tb.innerHTML = '<tr><td colspan="10"><div class="empty"><div class="big">读取失败</div>' + esc(e.message) + '</div></td></tr>';
     return;
@@ -9923,8 +10093,15 @@ $('mrlOrder').addEventListener('change', async e => {
 });
 
 $('mrlRealm').addEventListener('change', e => {
-  mrlRealm = String(e.target.value || 'all');
+  const r = String(e.target.value || 'all');
+  if (window.WB2AEntry && typeof window.WB2AEntry.setCurrentRealm === 'function') {
+    window.WB2AEntry.setCurrentRealm(r);
+  }
+  mrlRealm = r;
+  if (typeof syncMrlRealmOptions === 'function') syncMrlRealmOptions();
+  if (typeof renderMrlSummary === 'function' && typeof mrlView !== 'undefined' && mrlView) renderMrlSummary();
   renderMrlRows();
+  if (typeof loadModelLimits === 'function' && view === 'modellimits') loadModelLimits(true);
 });
 
 $('mrlQ').addEventListener('input', e => {

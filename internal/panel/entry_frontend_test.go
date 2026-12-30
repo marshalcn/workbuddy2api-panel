@@ -245,3 +245,232 @@ func TestEntryJSSyntaxAndIndexFingerprint(t *testing.T) {
 		t.Fatalf("entry.js fingerprint mismatch; want %s", want)
 	}
 }
+
+// #13 前端契约：全局当前域视图在 URL/localStorage 与跨页面状态之间双向同步。
+func TestEntryRealmCrossPageSyncContract(t *testing.T) {
+	raw, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(raw)
+	for _, must := range []string{
+		"function applyEntryRealmView(", "function entrySyncRealmFilterState(",
+		"entryCurrentRealm()",
+	} {
+		if !strings.Contains(js, must) {
+			t.Errorf("app.js 缺少跨页面同步钩子 %q", must)
+		}
+	}
+	for _, must := range []string{
+		"applyEntryRealmView", "entryRealmQueryString", "entryAccountMatchesRealm",
+		"entryRuleMatchesRealm", "entryModelMatchesRealm",
+		`if (key === 'realm' && window.WB2AEntry`,
+		`window.WB2AEntry.setCurrentRealm(r)`,
+		`if (activeRealm !== 'all') q.set('realm', activeRealm)`,
+		`if (activeRealm !== 'all') rq.set('realm', activeRealm)`,
+		`'&realm=' + encodeURIComponent(activeRealm)`,
+		`parts.push('realm=' + encodeURIComponent(activeRealm))`,
+	} {
+		if !strings.Contains(js, must) {
+			t.Errorf("app.js 缺少跨页面筛选/查询契约 %q", must)
+		}
+	}
+	entryRaw, err := os.ReadFile("entry.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(entryRaw), "root.applyEntryRealmView(realm") ||
+		!strings.Contains(string(entryRaw), "root.applyEntryRealmView(currentRealm") {
+		t.Errorf("entry.js 未在初始化/切换时通知 app.js 同步页面筛选")
+	}
+}
+
+// #13 行为：applyEntryRealmView 同步各页筛选状态/渲染，并遵循 initial 不重复加载；筛选 helper 正确。
+func TestEntryRealmCrossPageSyncBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const start = src.indexOf('function entryRealmValue');
+const end = src.indexOf('/* ── 主题');
+assert.ok(start >= 0 && end > start, 'entry realm helper block not found');
+const code = src.slice(start, end);
+const els = {};
+const mkEl = id => ({ id, value: '', innerHTML: '', textContent: '', classList: { contains: () => false } });
+const calls = { accounts: [], applyCfg: 0, models: 0, rules: 0, accountsRender: 0, pick: 0, syncOptions: 0, summary: 0, rows: 0, events: 0, loadUsage: 0, loadLogs: 0, loadLimits: [], loadModels: 0, catalog: 0 };
+const ctx = {
+  console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, URLSearchParams,
+  $: id => (els[id] = els[id] || mkEl(id)),
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  renderAccounts: list => calls.accounts.push(list),
+  applyCfgRealmFilter: () => { calls.applyCfg++; },
+  renderModels: () => { calls.models++; },
+  renderRuleList: () => { calls.rules++; },
+  renderRuleAccounts: () => { calls.accountsRender++; },
+  renderRulePick: () => { calls.pick++; },
+  syncMrlRealmOptions: () => { calls.syncOptions++; },
+  renderMrlSummary: () => { calls.summary++; },
+  renderMrlRows: () => { calls.rows++; },
+  renderMrlEvents: () => { calls.events++; },
+  loadUsage: () => { calls.loadUsage++; },
+  loadLogs: () => { calls.loadLogs++; },
+  loadModelLimits: q => { calls.loadLimits.push(q); },
+  loadModels: () => { calls.loadModels++; },
+  mrLoadCatalog: () => { calls.catalog++; return Promise.resolve([]); },
+};
+ctx.window = { WB2AEntry: { getCurrentRealm: () => ctx.__realm } };
+ctx.__realm = 'cn';
+vm.createContext(ctx);
+vm.runInContext("'use strict';\nvar accRealmFilter='all', cfgRealmFilter='all', mdFilter={realm:''}, mrlRealm='all', overviewData=null, lastAccountsList=[], mdAll=[], mrRules=[], mrlView=null, view='accounts';\n" + code +
+  '\nthis.apply = applyEntryRealmView; this.sync = entrySyncRealmFilterState; this.query = entryRealmQueryString; this.acct = entryAccountMatchesRealm; this.rule = entryRuleMatchesRealm; this.model = entryModelMatchesRealm;', ctx);
+
+// helpers
+assert.strictEqual(ctx.query('?'), '?realm=cn');
+assert.strictEqual(ctx.acct({ realm: 'cn' }), true);
+assert.strictEqual(ctx.acct({ realm: 'global' }), false);
+assert.strictEqual(ctx.acct({}), true, '无域按 cn 口径');
+assert.strictEqual(ctx.rule({ models: ['cn:glm'] }), true);
+assert.strictEqual(ctx.rule({ models: ['global:gpt'] }), false, '仅另一域的规则应隐藏');
+assert.strictEqual(ctx.rule({ models: ['bare-model'] }), true, '共享/裸名规则保持可见');
+assert.strictEqual(ctx.rule({ models: [] }), true, '空共享规则保持可见');
+assert.strictEqual(ctx.model('cn:glm'), true);
+assert.strictEqual(ctx.model('global:gpt'), false);
+assert.strictEqual(ctx.model('bare'), true);
+
+// initial=false: 更新四页筛选状态并触发当前页面渲染（不触加载，除非视图需要刷新）。
+ctx.overviewData = { accounts: [{ uid: 'u1' }] };
+ctx.lastAccountsList = [{ uid: 'u1' }];
+ctx.mdAll = [{ id: 'cn:glm' }];
+ctx.mrlView = { rows: [] };
+ctx.view = 'accounts';
+ctx.apply('cn', { initial: false });
+assert.strictEqual(ctx.accRealmFilter, 'cn');
+assert.strictEqual(ctx.cfgRealmFilter, 'cn');
+assert.strictEqual(ctx.mdFilter.realm, 'cn');
+assert.strictEqual(ctx.mrlRealm, 'cn');
+assert.strictEqual(els.mdRealm.value, 'cn');
+assert.ok(calls.applyCfg >= 1 && calls.models >= 1 && calls.rules >= 1 && calls.accountsRender >= 1);
+assert.ok(calls.syncOptions >= 1 && calls.summary >= 1 && calls.rows >= 1);
+assert.strictEqual(calls.loadUsage, 0);
+
+// 切到 global：各页状态 + query 跟着变；非当前页不触发加载。
+ctx.__realm = 'global';
+ctx.view = 'usage';
+ctx.apply('global', { initial: false });
+assert.strictEqual(ctx.accRealmFilter, 'global');
+assert.strictEqual(ctx.mdFilter.realm, 'global');
+assert.strictEqual(ctx.query('?'), '?realm=global');
+assert.strictEqual(calls.loadUsage, 1);
+ctx.view = 'logs';
+ctx.apply('global', { initial: false });
+assert.strictEqual(calls.loadLogs, 1);
+ctx.view = 'modellimits';
+ctx.apply('global', { initial: false });
+assert.deepStrictEqual(calls.loadLimits, [true]);
+
+// all：查询参数清空，筛选回全部。
+ctx.__realm = 'all';
+ctx.view = 'accounts';
+ctx.apply('all', { initial: false });
+assert.strictEqual(ctx.accRealmFilter, 'all');
+assert.strictEqual(ctx.cfgRealmFilter, 'all');
+assert.strictEqual(ctx.mdFilter.realm, '');
+assert.strictEqual(ctx.mrlRealm, 'all');
+assert.strictEqual(ctx.query('?'), '');
+
+// initial=true（entry.js 首屏恢复 URL/localStorage）：只同步筛选状态，不额外触发加载。
+const before = { usage: calls.loadUsage, logs: calls.loadLogs, limits: calls.loadLimits.length, models: calls.loadModels };
+ctx.__realm = 'cn';
+ctx.apply('cn', { initial: true });
+assert.strictEqual(ctx.accRealmFilter, 'cn');
+assert.strictEqual(calls.loadUsage, before.usage);
+assert.strictEqual(calls.loadLogs, before.logs);
+assert.strictEqual(calls.loadLimits.length, before.limits);
+assert.strictEqual(calls.loadModels, before.models);
+console.log('ENTRY REALM SYNC OK');
+`
+	f, err := os.CreateTemp(t.TempDir(), "entry-realm-sync-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "app.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("entry realm sync test failed: %v\n%s", err, out)
+	}
+}
+
+// #13 行为：只读查询接口带上当前 realm；请求事件本地渲染也按 realm 过滤（旧数据/桩数据一致）。
+func TestEntryRealmQueriesAndEventsFilter(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function extract(a, b) {
+  const s = src.indexOf(a), e = src.indexOf(b, s);
+  assert.ok(s >= 0 && e > s, 'missing block ' + a);
+  return src.slice(s, e);
+}
+const usageFn = extract('async function loadUsage() {', "if ($('btnUsage'))");
+const logsFn = extract('async function loadLogs() {', 'async function loadSysLogs()');
+const eventsFn = extract('async function loadEvents() {', 'function populateEventFilterOptions(');
+const ctx = {
+  console, JSON, String, Number, Array, Object, Date, Promise, Error, URLSearchParams, encodeURIComponent,
+  entryCurrentRealm: () => ctx.realm,
+  realm: 'global',
+  calls: [],
+  $: id => ctx.els[id] || (ctx.els[id] = {}),
+  els: {},
+  overviewData: { accounts: [] },
+  usageData: null,
+  logTab: 'events',
+  trangeQuery: () => new URLSearchParams('hours=24'),
+  loadOverview: () => Promise.resolve(),
+  warmUsageModelRates: () => Promise.resolve(),
+  renderUsage: d => { ctx.used = d; },
+  renderRequestMetrics: m => { ctx.metrics = m; },
+  populateEventFilterOptions: () => {},
+  renderEventTable: () => {},
+  loadEvents: () => { ctx.calls.push('loadEvents'); return Promise.resolve(); },
+  api: (path, opts) => { ctx.calls.push(path + '|' + ((opts && opts.body) || '')); return Promise.resolve({}); },
+};
+vm.createContext(ctx);
+vm.runInContext("'use strict';\nvar rawEventsData=[], eventRows=[];\n" + usageFn + '\n' + logsFn + '\n' + eventsFn + '\nthis.loadUsage=loadUsage; this.loadLogs=loadLogs; this.loadEvents=loadEvents;', ctx);
+(async () => {
+  await ctx.loadUsage();
+  assert.ok(ctx.calls.some(c => c.startsWith('usage?') && c.includes('realm=global')), 'usage 查询应带 realm: ' + JSON.stringify(ctx.calls));
+  ctx.calls.length = 0;
+  await ctx.loadLogs();
+  assert.ok(ctx.calls.some(c => c.startsWith('request_metrics?') && c.includes('realm=global')), 'request_metrics 应带 realm: ' + JSON.stringify(ctx.calls));
+  ctx.calls.length = 0;
+  await ctx.loadEvents();
+  assert.ok(ctx.calls.some(c => c.startsWith('request_logs?') && c.includes('realm=global')), 'request_logs 应带 realm: ' + JSON.stringify(ctx.calls));
+  ctx.realm = 'all';
+  ctx.calls.length = 0;
+  await ctx.loadEvents();
+  assert.ok(ctx.calls.some(c => c.startsWith('request_logs?') && !c.includes('realm=')), '全部视图不应带 realm');
+  console.log('ENTRY REALM QUERY OK');
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+`
+	f, err := os.CreateTemp(t.TempDir(), "entry-realm-query-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	cmd := exec.Command(node, f.Name(), "app.js")
+	cmd.Dir = "."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("entry realm query test failed: %v\n%s", err, out)
+	}
+}

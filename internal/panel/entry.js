@@ -150,6 +150,9 @@
     if (!o.skipURL) writeURLRealm(realm);
     if (changed || o.force) {
       renderGatewayUI();
+      try {
+        if (typeof root.applyEntryRealmView === 'function') root.applyEntryRealmView(realm, { initial: false });
+      } catch (e) { /* 页面同步失败不阻塞域状态 */ }
       emit('realm-change', { realm: realm });
     }
     return realm;
@@ -375,6 +378,9 @@
         '<button type="button" data-realm="global">国际版 Global</button>';
     }
     renderGatewayUI();
+    try {
+      if (typeof root.applyEntryRealmView === 'function') root.applyEntryRealmView(currentRealm, { initial: true });
+    } catch (e) { /* 初始同步失败不影响后续交互 */ }
     if (typeof document !== 'undefined') {
       if (root.location) root.location.addEventListener && root.location.addEventListener('popstate', function () {
         var urlRealm = getURLRealm() || 'all';
