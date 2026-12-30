@@ -4,6 +4,7 @@
 //   - index.html  页面骨架
 //   - theme.js    首屏预热（主题 + 桌面侧栏收起；<head> 同步加载，早于样式表）
 //   - app.js      全部前端逻辑（独立文件而非内联，为了启用无需 unsafe-inline 的严格 CSP）
+//   - entry.js    入口化前端逻辑（双域卡片/默认域/全局视图/密钥管理；与 app.js 同源加载）
 //
 // 安全头对"面板页面与全部 /panel/api/* 响应"统一生效：CSP 限制脚本只能来自本服务，
 // 禁止被 iframe 嵌套（防点击劫持），禁 MIME 嗅探，并声明不泄露 Referer 出去。
@@ -25,6 +26,9 @@ var themeJS []byte
 
 //go:embed app.js
 var appJS []byte
+
+//go:embed entry.js
+var entryJS []byte
 
 // 内容指纹（issue #33）：把脚本 URL 绑到脚本内容上。
 //
@@ -50,6 +54,7 @@ func fingerprint(b []byte) string {
 var indexHTML = func() []byte {
 	s := strings.ReplaceAll(string(indexHTMLRaw), `src="theme.js"`, `src="theme.js?v=`+fingerprint(themeJS)+`"`)
 	s = strings.ReplaceAll(s, `src="app.js"`, `src="app.js?v=`+fingerprint(appJS)+`"`)
+	s = strings.ReplaceAll(s, `src="entry.js"`, `src="entry.js?v=`+fingerprint(entryJS)+`"`)
 	return []byte(s)
 }()
 
@@ -113,4 +118,13 @@ func (p *Panel) appScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(appJS)
+}
+
+// entryScript 输出入口化前端逻辑（同源脚本，供 CSP script-src 'self' 加载）。
+func (p *Panel) entryScript(w http.ResponseWriter, r *http.Request) {
+	setSecurityHeaders(w)
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(entryJS)
 }

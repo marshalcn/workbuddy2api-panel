@@ -3593,6 +3593,8 @@ function startPolling() {
 function start() {
   loadOverview(true);
   startPolling();
+  // [entry hook] 入口化概览（双域卡片/默认域控制）随登录启动补拉；entry.js 不存在时无副作用。
+  if (window.WB2AEntry && typeof window.WB2AEntry.onPanelStart === 'function') window.WB2AEntry.onPanelStart();
 }
 start();
 
