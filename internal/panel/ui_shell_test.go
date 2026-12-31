@@ -180,3 +180,37 @@ console.log('ROUTE OK');
 		t.Fatalf("route behavior not ok:\n%s", out)
 	}
 }
+
+// TestCommandPaletteContract 钉住命令面板（UI-18）：
+// ⌘/Ctrl+K 打开、只用已加载数据（不新增 api 请求）、列表项可键盘 ↑↓/Enter、
+// DOM 走弹窗基座（有 role=dialog 的 .dlg 与 aria-labelledby）。
+func TestCommandPaletteContract(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		`id="cmdVeil"`, `id="cmdQ"`, `id="cmdList"`, `id="btnCmd"`,
+		`aria-labelledby="cmdDlgTitle"`, `role="listbox"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少命令面板契约 %q", want)
+		}
+	}
+	i := strings.Index(js, "/* ── 命令面板（UI-18）")
+	if i < 0 {
+		t.Fatal("app.js 找不到命令面板块")
+	}
+	block := js[i:]
+	for _, want := range []string{
+		"function openCommandPalette(",
+		"function cmdBuildItems(",
+		"String(e.key).toLowerCase() !== 'k'",
+		"openVeil(veil)",
+		"closeVeil('cmdVeil')",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("app.js 命令面板缺少 %q", want)
+		}
+	}
+	if strings.Contains(block, "api(") {
+		t.Error("命令面板块里出现了 api( 调用：它只能用已加载数据，不新增后端接口")
+	}
+}

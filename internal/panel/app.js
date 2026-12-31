@@ -11159,3 +11159,105 @@ if ($('btnAcGen')) $('btnAcGen').onclick = () => genAgentConfig();
 if ($('acClient')) $('acClient').onchange = () => genAgentConfig();
 pkBindRealm();
 pkBindExpiry();
+
+/* ── 命令面板（UI-18）：⌘/Ctrl+K ─────────────────────────────────────
+ * 只用已加载的数据（TITLES / lastAccountsList / mdAll），不新增后端接口。
+ * 打开/关闭走 openVeil/closeVeil 基座（Esc / 焦点管理/ 点遮罩都有）。 */
+const CMD_VIEW_KEYS = {
+  accounts: '账号 账号池 用户 池', usage: '用量 token 统计 明细', packages: '积分构成 到期分布',
+  balhist: '余额趋势 图表', taskscenter: '任务中心 成长 实时', models: '模型 档位 能力 目录',
+  modelrules: '模型规则 黑名单 白名单', modellimits: '限流 映射 配额 降级', quotascan: '额度扫描 配额',
+  proxies: '代理 池 出口 ip', logs: '运行日志 事件 错误 系统', agents: '客户端 接入 配置片段',
+  config: '配置 设置 api key 入口密钥',
+};
+let cmdItems = [], cmdSel = 0;
+function cmdBuildItems(q) {
+  const out = [];
+  const ql = String(q || '').trim().toLowerCase();
+  const match = hay => !ql || String(hay).toLowerCase().indexOf(ql) !== -1;
+  const titles = typeof TITLES !== 'undefined' ? TITLES : {};
+  Object.keys(titles).forEach(v => {
+    if (v === 'events') return;
+    const label = titles[v];
+    if (match(label + ' ' + v + ' ' + (CMD_VIEW_KEYS[v] || ''))) {
+      out.push({ kind: '跳转', label: label, run: () => { go(v, { push: true }); } });
+    }
+  });
+  const actions = [
+    { label: '刷新当前页', run: () => { const b = $('btnRefresh'); if (b) b.click(); } },
+    { label: '切换主题（跟随系统 → 浅色 → 深色）', run: () => { const b = $('btnTheme'); if (b) b.click(); } },
+    { label: '添加账号', run: () => { if (typeof openAdd === 'function') openAdd(); } },
+    { label: '登出', run: () => { const b = $('btnLogout'); if (b) b.click(); } },
+  ];
+  actions.forEach(a => { if (match(a.label)) out.push({ kind: '动作', label: a.label, run: a.run }); });
+  const accs = (typeof lastAccountsList !== 'undefined' && Array.isArray(lastAccountsList)) ? lastAccountsList : [];
+  accs.slice(0, 200).forEach(s => {
+    if (!s) return;
+    const nm = (typeof remarkText === 'function' ? remarkText(s.uid, s.nickname || '') : (s.nickname || '')) || String(s.uid);
+    if (match(nm + ' ' + s.uid)) {
+      out.push({ kind: '账号', label: nm, run: () => {
+        go('accounts', { push: true });
+        if (typeof openRemarks === 'function') openRemarks(String(s.uid));
+      } });
+    }
+  });
+  const models = (typeof mdAll !== 'undefined' && Array.isArray(mdAll)) ? mdAll : [];
+  models.slice(0, 200).forEach(m => {
+    const id = (m && (m.id || m.model)) || '';
+    if (id && match(id + ' ' + (m.name || ''))) {
+      out.push({ kind: '模型', label: id, run: () => { go('models', { push: true }); } });
+    }
+  });
+  return out.slice(0, 40);
+}
+function cmdRender() {
+  const list = $('cmdList');
+  if (!list) return;
+  if (!cmdItems.length) { list.innerHTML = '<div class="cmd-empty">无匹配命令或条目</div>'; return; }
+  list.innerHTML = cmdItems.map((it, i) =>
+    '<button type="button" class="cmd-item' + (i === cmdSel ? ' on' : '') + '" data-cmd="' + i +
+    '" role="option" aria-selected="' + (i === cmdSel) + '">' +
+    '<span class="cmd-kind">' + esc(it.kind) + '</span><span class="cmd-label">' + esc(it.label) + '</span></button>'
+  ).join('');
+}
+function cmdRun(i) {
+  const it = cmdItems[i];
+  if (!it) return;
+  closeVeil('cmdVeil');
+  try { it.run(); } catch (e) { toast('执行失败：' + ((e && e.message) || e), 'err'); }
+}
+function openCommandPalette() {
+  const veil = $('cmdVeil');
+  if (!veil) return;
+  const q = $('cmdQ');
+  cmdSel = 0;
+  cmdItems = cmdBuildItems('');
+  if (q) q.value = '';
+  cmdRender();
+  openVeil(veil);
+  setTimeout(() => { if (q && q.focus) { try { q.focus(); } catch (e) { /* 忽略 */ } } }, 20);
+}
+(function initCommandPalette() {
+  try {
+    const veil = $('cmdVeil'), q = $('cmdQ'), list = $('cmdList');
+    if (!veil) return;
+    if (q) {
+      q.addEventListener('input', () => { cmdItems = cmdBuildItems(q.value); cmdSel = 0; cmdRender(); });
+      q.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); if (cmdItems.length) { cmdSel = (cmdSel + 1) % cmdItems.length; cmdRender(); } }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); if (cmdItems.length) { cmdSel = (cmdSel - 1 + cmdItems.length) % cmdItems.length; cmdRender(); } }
+        else if (e.key === 'Enter') { e.preventDefault(); cmdRun(cmdSel); }
+      });
+    }
+    if (list) list.addEventListener('click', e => {
+      const b = e.target.closest('button[data-cmd]');
+      if (b) cmdRun(Number(b.dataset.cmd));
+    });
+    if ($('btnCmd')) $('btnCmd').onclick = openCommandPalette;
+    addEventListener('keydown', e => {
+      if (!(e.ctrlKey || e.metaKey) || String(e.key).toLowerCase() !== 'k') return;
+      e.preventDefault();
+      if (topVeil() === veil) closeVeil(veil); else openCommandPalette();
+    });
+  } catch (e) { /* 无完整 DOM 的环境（单测桩）忽略 */ }
+})();

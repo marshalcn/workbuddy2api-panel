@@ -1749,6 +1749,23 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 @media (max-width: 760px) {
   .event-key-summary { margin: 0 10px 6px; }
 }
+/* ── 命令面板（UI-18）─────────────────────────────────────────────── */
+.dlg-cmd { width: min(620px, 100vw); }
+.cmd-title { font-size: 12px; font-weight: 600; color: var(--ink-3); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 8px; }
+.cmd-hd { padding: 14px 16px 12px; }
+.cmd-hd input { width: 100%; height: 36px; font-size: 14px; border-radius: var(--r-md); }
+.cmd-body { padding: 6px !important; max-height: 52vh; overflow: auto; }
+.cmd-list { display: flex; flex-direction: column; gap: 2px; }
+.cmd-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 8px 10px; border: 0; background: transparent; border-radius: var(--r-sm); color: var(--ink); cursor: pointer; }
+.cmd-item:hover { background: var(--surface-2); border: 0; }
+.cmd-item.on { background: var(--accent-soft); }
+.cmd-kind { flex: none; font-size: 10.5px; color: var(--ink-3); border: 1px solid var(--line-soft);
+  border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.cmd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.cmd-empty { padding: 22px 12px; text-align: center; color: var(--ink-3); font-size: 12.5px; }
+.cmd-ft { padding: 8px 14px; }
+
 /* ── 组件基座（UI-04）：.glass / .toolbar / .dt / .empty / .sk ──────────
    后续逐页改造消费这些类；旧的 .box/.fbar/.acc 在过渡期保留（既有测试钉住了它们）。 */
 .glass { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius);
@@ -1884,6 +1901,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
          target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.37.07.5-.16.5-.36v-1.27c-2.08.45-2.52-1-2.52-1-.34-.87-.83-1.1-.83-1.1-.68-.46.05-.45.05-.45.75.05 1.14.77 1.14.77.67 1.15 1.76.82 2.19.63.07-.49.26-.82.47-1.01-1.66-.19-3.4-.83-3.4-3.7 0-.82.29-1.49.77-2.01-.08-.19-.34-.95.07-1.98 0 0 .63-.2 2.05.77a7.1 7.1 0 0 1 3.74 0c1.42-.97 2.04-.77 2.04-.77.41 1.03.15 1.79.08 1.98.48.52.77 1.19.77 2.01 0 2.88-1.75 3.51-3.41 3.7.27.23.51.68.51 1.38v2.04c0 .2.13.44.51.36A7.5 7.5 0 0 0 8 .5z"/></svg>
       </a>
+      <button class="icon ghost" id="btnCmd" title="命令面板（Ctrl/⌘ K）" aria-label="打开命令面板">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>
+      </button>
       <button class="icon ghost" id="btnTheme" title="当前：跟随系统，点击切换（跟随系统 → 浅色 → 深色）" aria-label="切换主题">
         <svg id="icoTheme" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg>
       </button>
@@ -3626,6 +3646,22 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 </div>
 
 <!-- 通用确认弹窗（UI-07）：替代原生 confirm/alert —— 危险色、后果说明、键盘可关 -->
+<!-- 命令面板（UI-18）：⌘/Ctrl+K —— 跳视图 / 页面动作 / 搜账号与模型（只用已加载数据） -->
+<div class="veil" id="cmdVeil">
+  <div class="dlg dlg-cmd" role="dialog" aria-modal="true" aria-labelledby="cmdDlgTitle">
+    <header class="cmd-hd">
+      <h3 id="cmdDlgTitle" class="cmd-title">命令面板</h3>
+      <input id="cmdQ" type="search" placeholder="跳转页面 / 执行动作 / 搜账号或模型…" aria-label="命令面板输入" autocomplete="off" spellcheck="false">
+    </header>
+    <div class="body cmd-body">
+      <div id="cmdList" class="cmd-list" role="listbox" aria-label="命令与条目"></div>
+    </div>
+    <footer class="cmd-ft">
+      <span class="hint">↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+    </footer>
+  </div>
+</div>
+
 <div class="veil" id="confirmVeil" data-static="1">
   <div class="dlg dlg-sm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
     <header>
