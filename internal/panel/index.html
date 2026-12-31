@@ -2488,6 +2488,64 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </span>
         <div class="hint cfg-shared-hint" id="cfgSharedHint" hidden>本组均为共享配置，不受国内版 / 国际版切换影响。</div>
       </div>
+      <!-- 对外 API Key 管理：管理密钥与对外 API Key 统一列表；独立于 cfgForm，避免与配置表单字段/保存混淆 -->
+      <div class="box entry-keys-box cfg-panel" id="entryKeysBox" data-cfg-panel="entry">
+        <header>
+          <h3>对外 API Key <span class="hint">领域术语「入口密钥」 · 管理密钥与对外 API Key 统一列表 · 不按域拆页 · 默认脱敏 · 软删除保留历史归属</span></h3>
+          <span class="grow"></span>
+          <span class="note" id="entryKeysNote">—</span>
+          <button type="button" class="xs" id="entryKeysRefresh" title="刷新对外 API Key 列表">刷新</button>
+          <button type="button" class="xs" id="entryKeyRecommend" title="一键随机生成国内版 + 国际版推荐对外 API Key">推荐生成国内/国际</button>
+          <button type="button" class="xs primary" id="entryKeyAdd" title="新建一把对外 API Key">新建对外 API Key</button>
+        </header>
+        <div class="pad">
+          <div class="entry-key-hint">
+            <span class="entry-badge entry-badge-admin">管理密钥</span>
+            （配置文件 <code>api_key</code> / 环境变量 <code>WB2A_API_KEY</code>）是唯一拥有管理面权限的凭据，也在下方统一列表中标记且<b>不可删除</b>；其明文只能在配置页轮换，轮换明文才会使旧管理密钥失效，修改绑定域不会。管理面权限不受绑定域影响。
+            <br><b>对外 API Key</b>（领域术语「入口密钥」）与<span class="entry-badge entry-badge-admin">管理密钥</span>在同一列表中管理，每行可直接切换绑定域（国内版 CN / 国际版 Global / 跟随默认域），不按域拆页面、也不按国内/国际拆分管理密钥。入口地址统一为 <code>/v1</code>：由该密钥绑定域决定走哪个域（未绑定域则跟随默认域 / 显式声明）；配置了对外 API Key 时请至少保留一个有效管理密钥。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。每行「校验」用当前运行期配置模拟鉴权与入口域解析，确认密钥是否生效及实际落域（不触达上游、不扣费）。
+          </div>
+          <div id="entryKeyFormWrap" hidden>
+            <form id="entryKeyForm" class="entry-key-form" autocomplete="off">
+              <h4 id="entryKeyFormTitle">新建对外 API Key</h4>
+              <div class="grid2">
+                <label class="fld"><span class="lb">名称</span>
+                  <input id="entryKeyName" name="entry_key_name" maxlength="120" placeholder="例如：团队 A / 国际客户端"></label>
+                <label class="fld"><span class="lb">密钥（人工指定可选）</span>
+                  <div class="entry-key-secret-row">
+                    <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空自动生成高强度密钥">
+                    <button type="button" class="xs" id="entryKeyRandom" title="用浏览器安全随机数生成高强度密钥并填入">随机生成</button>
+                  </div>
+                  <span class="hint" id="entryKeySecretHint">留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白），或点「随机生成」先填入再保存。</span></label>
+                <label class="fld"><span class="lb">绑定域</span>
+                  <select id="entryKeyRealm" name="entry_key_realm">
+                    <option value="">跟随默认域</option>
+                    <option value="cn">国内版 CN</option>
+                    <option value="global">国际版 Global</option>
+                  </select>
+                  <span class="hint">绑定后该密钥的请求只落在该域；留空则跟随网关默认域。</span></label>
+                <label class="switch"><span class="lb">启用该入口密钥</span>
+                  <input id="entryKeyEnabled" name="entry_key_enabled" type="checkbox" checked></label>
+                <label class="fld"><span class="lb">允许的模型（可选，逗号/换行分隔，支持通配符 *）</span>
+                  <textarea id="entryKeyModels" name="entry_key_models" spellcheck="false" placeholder="例如：glm-* , deepseek-v4-flash&#10;留空 = 不限模型"></textarea></label>
+                <label class="fld"><span class="lb">允许的账号 UID（可选，逗号/换行分隔）</span>
+                  <textarea id="entryKeyAccounts" name="entry_key_accounts" spellcheck="false" placeholder="例如：u12345678, u87654321&#10;留空 = 不限账号（仍受绑定域约束）"></textarea></label>
+                <label class="fld"><span class="lb">最大并发（0 = 不限）</span>
+                  <input id="entryKeyMaxConcurrent" name="entry_key_max_concurrent" type="number" min="0" step="1" value="0"></label>
+                <label class="fld"><span class="lb">每日 credit 上限（0 = 不限）</span>
+                  <input id="entryKeyDailyLimit" name="entry_key_daily_limit" type="number" min="0" step="0.01" value="0">
+                  <span class="hint">按北京时间（CST）00:00 滚动；达到上限后本密钥请求 429 key_daily_limit。</span></label>
+              </div>
+              <div class="entry-key-form-err entry-error" id="entryKeyFormError" role="alert" hidden></div>
+              <div class="entry-key-form-actions">
+                <button type="button" id="entryKeyCancel">取消</button>
+                <button type="submit" class="primary" id="entryKeySave">保存</button>
+              </div>
+            </form>
+          </div>
+          <div id="entryKeysList"><div class="entry-loading">读取入口密钥中…</div></div>
+        </div>
+      </div>
+
       <form id="cfgForm">
         <div class="cfg-panel" data-cfg-panel="entry">
           <div class="box">
@@ -3126,63 +3184,6 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </div>
       </form>
 
-      <!-- 入口密钥管理（#14）：独立于 cfgForm 之外的区块，避免与配置表单字段/保存混淆 -->
-      <div class="box entry-keys-box cfg-panel" id="entryKeysBox" data-cfg-panel="entry">
-        <header>
-          <h3>入口密钥 <span class="hint">按入口/域隔离 · 默认脱敏 · 软删除保留历史归属</span></h3>
-          <span class="grow"></span>
-          <span class="note" id="entryKeysNote">—</span>
-          <button type="button" class="xs" id="entryKeysRefresh" title="刷新入口密钥列表">刷新</button>
-          <button type="button" class="xs" id="entryKeyRecommend" title="一键随机生成国内版 + 国际版推荐入口密钥">推荐生成国内/国际</button>
-          <button type="button" class="xs primary" id="entryKeyAdd" title="新建一把入口密钥">新建入口密钥</button>
-        </header>
-        <div class="pad">
-          <div class="entry-key-hint">
-            <span class="entry-badge entry-badge-admin">管理密钥</span>
-            （配置文件 <code>api_key</code> / 环境变量 <code>WB2A_API_KEY</code>）在列表中只读标记，<b>不可删除</b>、不可通过入口密钥 API 修改；配置了入口密钥时请至少保留一个有效管理密钥。
-            <br>入口地址统一为 <code>/v1</code>：由入口密钥绑定域决定走国内版 CN / 国际版 Global（未绑定域则跟随默认域 / 显式声明）；不再使用 <code>/cn/v1</code>、<code>/intl/v1</code> 路径前缀。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。每行「校验」用当前运行期配置模拟鉴权与入口域解析，确认密钥是否生效及实际落域（不触达上游、不扣费）。
-          </div>
-          <div id="entryKeyFormWrap" hidden>
-            <form id="entryKeyForm" class="entry-key-form" autocomplete="off">
-              <h4 id="entryKeyFormTitle">新建入口密钥</h4>
-              <div class="grid2">
-                <label class="fld"><span class="lb">名称</span>
-                  <input id="entryKeyName" name="entry_key_name" maxlength="120" placeholder="例如：团队 A / 国际客户端"></label>
-                <label class="fld"><span class="lb">密钥（人工指定可选）</span>
-                  <div class="entry-key-secret-row">
-                    <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空自动生成高强度密钥">
-                    <button type="button" class="xs" id="entryKeyRandom" title="用浏览器安全随机数生成高强度密钥并填入">随机生成</button>
-                  </div>
-                  <span class="hint" id="entryKeySecretHint">留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白），或点「随机生成」先填入再保存。</span></label>
-                <label class="fld"><span class="lb">绑定域</span>
-                  <select id="entryKeyRealm" name="entry_key_realm">
-                    <option value="">跟随默认域</option>
-                    <option value="cn">国内版 CN</option>
-                    <option value="global">国际版 Global</option>
-                  </select>
-                  <span class="hint">绑定后该密钥的请求只落在该域；留空则跟随网关默认域。</span></label>
-                <label class="switch"><span class="lb">启用该入口密钥</span>
-                  <input id="entryKeyEnabled" name="entry_key_enabled" type="checkbox" checked></label>
-                <label class="fld"><span class="lb">允许的模型（可选，逗号/换行分隔，支持通配符 *）</span>
-                  <textarea id="entryKeyModels" name="entry_key_models" spellcheck="false" placeholder="例如：glm-* , deepseek-v4-flash&#10;留空 = 不限模型"></textarea></label>
-                <label class="fld"><span class="lb">允许的账号 UID（可选，逗号/换行分隔）</span>
-                  <textarea id="entryKeyAccounts" name="entry_key_accounts" spellcheck="false" placeholder="例如：u12345678, u87654321&#10;留空 = 不限账号（仍受绑定域约束）"></textarea></label>
-                <label class="fld"><span class="lb">最大并发（0 = 不限）</span>
-                  <input id="entryKeyMaxConcurrent" name="entry_key_max_concurrent" type="number" min="0" step="1" value="0"></label>
-                <label class="fld"><span class="lb">每日 credit 上限（0 = 不限）</span>
-                  <input id="entryKeyDailyLimit" name="entry_key_daily_limit" type="number" min="0" step="0.01" value="0">
-                  <span class="hint">按北京时间（CST）00:00 滚动；达到上限后本密钥请求 429 key_daily_limit。</span></label>
-              </div>
-              <div class="entry-key-form-err entry-error" id="entryKeyFormError" role="alert" hidden></div>
-              <div class="entry-key-form-actions">
-                <button type="button" id="entryKeyCancel">取消</button>
-                <button type="submit" class="primary" id="entryKeySave">保存</button>
-              </div>
-            </form>
-          </div>
-          <div id="entryKeysList"><div class="entry-loading">读取入口密钥中…</div></div>
-        </div>
-      </div>
         <div class="savebar">
           <span class="grow"></span>
           <span class="restart-note" id="cfgNote"></span>

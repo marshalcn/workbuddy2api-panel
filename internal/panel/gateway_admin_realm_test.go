@@ -174,3 +174,56 @@ func TestGatewayAdminRealmVerifyNoAdmin(t *testing.T) {
 		t.Fatalf("无管理密钥时校验管理密钥应拒绝，got %d", code)
 	}
 }
+
+// TestGatewaySingleKeyMutationIsolation 单把对外 API Key 改名/切域/启停/限制只影响自身；
+// 其它密钥与管理密钥的明文、域、启停、白名单、限额保持不变。
+func TestGatewaySingleKeyMutationIsolation(t *testing.T) {
+	const admin = "sk-admin-isolation-123456"
+	const aSecret = "sk-entry-a-secret-123456"
+	const bSecret = "sk-entry-b-secret-654321"
+	keys := []entry.APIKey{
+		{ID: "ka", Name: "A", Key: aSecret, Realm: entry.RealmCN, Enabled: true, Models: []string{"glm-5.2"}, Accounts: []string{"u1"}, MaxConcurrent: 2, DailyCreditLimit: 5},
+		{ID: "kb", Name: "B", Key: bSecret, Realm: entry.RealmGlobal, Enabled: true, Models: []string{"deepseek-*"}, Accounts: []string{"u2"}, MaxConcurrent: 3, DailyCreditLimit: 9},
+	}
+	live := livecfg.New(livecfg.Snapshot{
+		APIKey: admin, AdminRealm: entry.RealmGlobal, DefaultRealm: entry.RealmCN,
+		APIKeys: entry.CloneKeys(keys),
+	})
+	p := New(Config{
+		Version: "test", APIKey: admin, Live: live, Pool: pool.New(""),
+		SaveGatewayKeys:      func(next []entry.APIKey) error { return nil },
+		SetGatewayAdminRealm: func(realm string) error { return nil },
+	})
+	// 多字段更新 ka（改名/切域/停用/限制）。
+	code, out, raw := keysPanelReq(t, p, admin, http.MethodPatch, "/panel/api/gateway/keys/ka",
+		`{"name":"A2","realm":"global","enabled":false,"models":["x"],"accounts":["ux"],"max_concurrent":7,"daily_credit_limit":11}`)
+	if code != 200 {
+		t.Fatalf("更新 ka 失败：code=%d body=%s", code, raw)
+	}
+	rows := keysRows(t, out, "entry_keys")
+	ka, kb := findRow(rows, "ka"), findRow(rows, "kb")
+	if ka == nil || kb == nil || ka["name"] != "A2" || ka["enabled"] != false || ka["realm"] != "global" {
+		t.Fatalf("ka 更新未生效：%+v", ka)
+	}
+	if kb["name"] != "B" || kb["realm"] != "global" || kb["enabled"] != true ||
+		len(kb["models"].([]any)) != 1 || kb["models"].([]any)[0] != "deepseek-*" ||
+		len(kb["accounts"].([]any)) != 1 || kb["accounts"].([]any)[0] != "u2" ||
+		int(kb["max_concurrent"].(float64)) != 3 || kb["daily_credit_limit"].(float64) != 9 {
+		t.Fatalf("改 ka 不应影响 kb：%+v", kb)
+	}
+	snap := live.Load()
+	if snap.APIKey != admin || snap.AdminRealm != entry.RealmGlobal || len(snap.APIKeys) != 2 {
+		t.Fatalf("改 ka 不应影响管理密钥/列表：%+v", snap)
+	}
+	if snap.APIKeys[1].Key != bSecret || snap.APIKeys[1].Realm != entry.RealmGlobal || !snap.APIKeys[1].Enabled {
+		t.Fatalf("改 ka 不应影响 kb 的明文/域/启停：%+v", snap.APIKeys[1])
+	}
+	// kb 明文仍可显式查看且未变。
+	code, rev, revRaw := keysPanelReq(t, p, admin, http.MethodPost, "/panel/api/gateway/keys/kb/reveal", "")
+	if code != 200 || strings.Contains(string(revRaw), bSecret) == false {
+		t.Fatalf("kb reveal 应返回原明文：code=%d body=%s", code, revRaw)
+	}
+	if rev["key"] != bSecret {
+		t.Fatalf("kb 明文被意外修改：%+v", rev)
+	}
+}

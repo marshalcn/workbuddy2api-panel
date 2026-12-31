@@ -49,17 +49,19 @@ func TestConfigGroupsStaticContract(t *testing.T) {
 	}
 
 	// 关键字段落在对应业务分组面板中（按面板起止位置做粗粒度归属检查）。
+	// 入口与访问顶部还有独立的 entryKeysBox（也在 entry 分组），字段归属只在 cfgForm 内找。
+	formHTML := h[formStart:formEnd]
 	panelOf := func(group, field string) bool {
-		start := strings.Index(h, `data-cfg-panel="`+group+`"`)
+		start := strings.Index(formHTML, `data-cfg-panel="`+group+`"`)
 		if start < 0 {
 			return false
 		}
-		next := strings.Index(h[start+1:], `data-cfg-panel="`)
-		end := len(h)
+		next := strings.Index(formHTML[start+1:], `data-cfg-panel="`)
+		end := len(formHTML)
 		if next >= 0 {
 			end = start + 1 + next
 		}
-		return strings.Contains(h[start:end], `name="`+field+`"`)
+		return strings.Contains(formHTML[start:end], `name="`+field+`"`)
 	}
 	checks := map[string][]string{
 		"entry":       {"listen", "api_key", "cn_chat_base", "gateway_realm_fallback_enabled"},

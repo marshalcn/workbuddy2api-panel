@@ -469,13 +469,12 @@
     var statusBadge = k.enabled
       ? '<span class="entry-badge entry-badge-enabled">启用</span>'
       : '<span class="entry-badge entry-badge-disabled">已停用</span>';
-    var realmBadge = '<span class="entry-badge entry-badge-realm">' + escapeHTML(entryKeyRealmText(k)) + '</span>';
     return '<tr data-key-id="' + id + '">' +
       '<td><div class="entry-key-name">' + escapeHTML(k.name || '(未命名密钥)') + '</div>' +
         '<div class="entry-key-id">' + id + '</div>' +
         '<div class="entry-key-badges">' + statusBadge + '</div>' +
         entryKeyVerifyHTML(k) + '</td>' +
-      '<td>' + secretHtml + '<div class="entry-key-badges">' + realmBadge + '</div></td>' +
+      '<td>' + secretHtml + '<div class="entry-key-realm-row"><span class="note">绑定域</span>' + entryRealmSelectHTML(k, false) + '</div></td>' +
       '<td>' + entryKeyLimitsText(k) + '</td>' +
       '<td>' + entryKeyActionsHTML(k) + '</td>' +
       '</tr>';
@@ -499,14 +498,14 @@
     if (admin) rows += entryKeyRowHTML(admin, true);
     rows += entries.map(function (k) { return entryKeyRowHTML(k, false); }).join('');
     if (!rows) {
-      rows = '<tr><td colspan="4"><div class="empty"><div class="big">还没有入口密钥</div>点击右上角「新建入口密钥」创建第一把；入口密钥只能调用推理端点，不能访问管理面板</div></td></tr>';
+      rows = '<tr><td colspan="4"><div class="empty"><div class="big">还没有对外 API Key</div>点击右上角「新建对外 API Key」创建第一把；对外 API Key（入口密钥）只能调用推理端点，不能访问管理面板</div></td></tr>';
     }
     var html = errBanner + '<div class="entry-key-list-head">' +
-      '<span>入口密钥 ' + entries.length + ' 把</span>' +
-      '<span class="note">' + (admin ? '管理密钥已配置并在列表中标记' : '尚未配置管理密钥') + '</span>' +
+      '<span>对外 API Key ' + entries.length + ' 把</span>' +
+      '<span class="note">' + (admin ? '含 1 把管理密钥（统一列表，不按域拆页）' : '尚未配置管理密钥') + '</span>' +
       '</div>' +
       '<div class="tbl-wrap"><table class="acc entry-keys-table">' +
-      '<thead><tr><th>名称 / id</th><th>密钥（默认脱敏）</th><th>限制与作用域</th><th>操作</th></tr></thead>' +
+      '<thead><tr><th>名称 / id 与校验</th><th>密钥（默认脱敏）与绑定域</th><th>限制与作用域</th><th>操作</th></tr></thead>' +
       '<tbody id="entryKeyRows">' + rows + '</tbody></table></div>';
     if (deleted.length) {
       html += '<details class="entry-key-deleted"><summary>已软删除密钥（保留身份/名称/域/时间，用于历史归属） · ' + deleted.length + ' 条</summary>' +
@@ -530,7 +529,7 @@
     var note = document.getElementById('entryKeysNote');
     if (note) {
       if (keysError && !keysPayload) note.textContent = '读取失败';
-      else if (keysPayload) note.textContent = entryKeyEntries(keysPayload).length + ' 把入口密钥';
+      else if (keysPayload) note.textContent = entryKeyEntries(keysPayload).length + ' 把对外 API Key' + (entryAdminKey(keysPayload) ? ' + 1 把管理密钥' : '');
       else note.textContent = '读取中…';
     }
     var wrap = document.getElementById('entryKeyFormWrap');
