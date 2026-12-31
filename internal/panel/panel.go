@@ -70,6 +70,9 @@ type Config struct {
 	// SetGatewayDefaultRealm 校验、原子持久化并热更新网关默认域（由 main 注入；
 	// nil 时尝试用 LoadConfig+SaveConfig 完成同样路径，均不可用则返回 501）。
 	SetGatewayDefaultRealm func(realm string) error
+	// SetGatewayAdminRealm 校验、原子持久化并热更新管理密钥绑定域（由 main 注入；
+	// nil 时尝试用 LoadConfig+SaveConfig 完成同样路径，均不可用则返回 501）。
+	SetGatewayAdminRealm func(realm string) error
 	// SaveGatewayKeys 校验、原子持久化入口密钥列表（含软删除元数据）并热更新
 	// live 快照（由 main 注入；nil 时尝试用 LoadConfig+SaveConfig）。
 	SaveGatewayKeys func(keys []entry.APIKey) error

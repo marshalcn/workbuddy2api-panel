@@ -81,6 +81,29 @@ func TestGatewayConfigNormalization(t *testing.T) {
 	}
 }
 
+func TestGatewayAdminRealmConfig(t *testing.T) {
+	// 旧配置无 admin_realm：缺省空 = 跟随默认域。
+	c, err := ParseConfig([]byte(`{"api_key":"sk-admin-123456"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Gateway.AdminRealm != "" {
+		t.Errorf("缺省 admin_realm 应为空（跟随默认域），得 %q", c.Gateway.AdminRealm)
+	}
+	// 支持空白清理与 intl -> global 归一化。
+	c, err = ParseConfig([]byte(`{"api_key":"sk-admin-123456","gateway":{"admin_realm":" INTL "}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Gateway.AdminRealm != "global" {
+		t.Errorf("admin_realm intl 应归一化为 global，得 %q", c.Gateway.AdminRealm)
+	}
+	// 非法值拒绝并指出字段。
+	if _, err := ParseConfig([]byte(`{"api_key":"sk-admin-123456","gateway":{"admin_realm":"moon"}}`)); err == nil || !strings.Contains(err.Error(), "gateway.admin_realm") {
+		t.Errorf("非法 admin_realm 应报 gateway.admin_realm，得 %v", err)
+	}
+}
+
 func TestGatewayConfigValidationErrors(t *testing.T) {
 	cases := []struct {
 		name string
@@ -175,6 +198,7 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 	body := `{
 		"gateway":{
 			"default_realm":"global",
+			"admin_realm":"global",
 			"realm_fallback_enabled":true,
 			"api_keys":[{"id":"k1","key":"sk-entry-111111","realm":"global","max_concurrent":2}]
 		}
@@ -187,8 +211,8 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 		t.Errorf("gateway 字段应热生效，不应报告需重启: %v", fields)
 	}
 	snap := live.Load()
-	if snap.DefaultRealm != "global" {
-		t.Errorf("DefaultRealm 热更 = %q, want global", snap.DefaultRealm)
+	if snap.DefaultRealm != "global" || snap.AdminRealm != "global" {
+		t.Errorf("DefaultRealm/AdminRealm 热更 = %q/%q, want global/global", snap.DefaultRealm, snap.AdminRealm)
 	}
 	if !snap.RealmFallbackEnabled {
 		t.Errorf("回退开关未热更: %+v", snap)
@@ -205,7 +229,7 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if saved.Gateway.DefaultRealm != "global" || len(saved.Gateway.APIKeys) != 1 || saved.Gateway.APIKeys[0].ID != "k1" {
+	if saved.Gateway.DefaultRealm != "global" || saved.Gateway.AdminRealm != "global" || len(saved.Gateway.APIKeys) != 1 || saved.Gateway.APIKeys[0].ID != "k1" {
 		t.Errorf("gateway 未正确落盘: %+v", saved.Gateway)
 	}
 

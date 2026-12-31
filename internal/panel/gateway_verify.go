@@ -109,6 +109,68 @@ func (p *Panel) gatewayKeyVerifyResult(k entry.APIKey) map[string]any {
 	return out
 }
 
+// gatewayAdminVerifyResult 校验管理密钥在当前 live 快照中的生效状态：
+// 明文必须是当前运行期管理密钥；绑定域空则跟随默认域；不触达上游。
+func (p *Panel) gatewayAdminVerifyResult(admin string) map[string]any {
+	defaultRealm := normalizedRealmOrEmpty(p.gatewayDefaultRealmValue())
+	if defaultRealm == "" {
+		defaultRealm = entry.RealmCN
+	}
+	bound := normalizedRealmOrEmpty(p.gatewayAdminRealmValue())
+	out := map[string]any{
+		"ok":              true,
+		"id":              gatewayAdminKeyID,
+		"name":            "管理密钥",
+		"enabled":         true,
+		"bound_realm":     bound,
+		"default_realm":   defaultRealm,
+		"effective":       false,
+		"effective_realm": "",
+		"realm_source":    "",
+		"in_config":       strings.TrimSpace(admin) != "",
+		"in_live":         false,
+		"in_registry":     false,
+		"reason":          "",
+		"checked_at":      time.Now().UTC().Format(time.RFC3339),
+	}
+	if p == nil || p.cfg.Live == nil {
+		out["reason"] = "当前未接入运行期配置快照，无法校验生效状态"
+		return out
+	}
+	snap := p.cfg.Live.Load()
+	if liveDefault := normalizedRealmOrEmpty(snap.DefaultRealm); liveDefault != "" {
+		defaultRealm = liveDefault
+		out["default_realm"] = defaultRealm
+	}
+	bound = normalizedRealmOrEmpty(snap.AdminRealm)
+	out["bound_realm"] = bound
+	liveAdmin := strings.TrimSpace(snap.APIKey)
+	inLive := liveAdmin != "" && strings.TrimSpace(admin) != "" && liveAdmin == strings.TrimSpace(admin)
+	out["in_live"] = inLive
+	out["in_registry"] = inLive
+	if !out["in_config"].(bool) {
+		out["reason"] = "尚未配置管理密钥"
+		return out
+	}
+	if !inLive {
+		out["reason"] = "当前运行期管理密钥与配置不一致"
+		return out
+	}
+	resolved, err := entry.ResolveEntry(entry.EntryInput{
+		KeyRealm:     bound,
+		DefaultRealm: snap.DefaultRealm,
+	})
+	if err != nil {
+		out["reason"] = "入口域解析失败：" + err.Error()
+		return out
+	}
+	out["effective"] = true
+	out["effective_realm"] = resolved.Realm
+	out["realm_source"] = string(resolved.Source)
+	out["reason"] = ""
+	return out
+}
+
 // verifyGatewayKey POST /panel/api/gateway/keys/{id}/verify
 func (p *Panel) verifyGatewayKey(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
@@ -116,8 +178,17 @@ func (p *Panel) verifyGatewayKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "缺少密钥 id")
 		return
 	}
+	if strings.EqualFold(id, gatewayAdminKeyID) {
+		admin := p.gatewayAdminKey()
+		if admin == "" {
+			writeErr(w, http.StatusNotFound, "尚未配置管理密钥")
+			return
+		}
+		writeJSON(w, http.StatusOK, p.gatewayAdminVerifyResult(admin))
+		return
+	}
 	if isGatewayAdminReservedID(id) {
-		writeErr(w, http.StatusBadRequest, "管理密钥请通过既有配置接口校验")
+		writeErr(w, http.StatusBadRequest, "管理密钥请使用管理密钥行校验")
 		return
 	}
 	all := p.allGatewayKeys()

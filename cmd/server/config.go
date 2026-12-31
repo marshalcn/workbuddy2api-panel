@@ -44,6 +44,10 @@ type Config struct {
 		// 请求密钥未绑定域、也没有 X-Realm/?realm= 时使用；
 		// 空值归一化为 "cn"（保持老部署默认行为）。
 		DefaultRealm string `json:"default_realm"`
+		// AdminRealm 单一管理密钥（api_key / WB2A_API_KEY）的绑定域：
+		// 空 = 跟随默认域；"cn" / "global"（接受 "intl" 归一化为 "global"）。
+		// 只影响管理密钥发起推理请求的落域，不影响面板/管理面权限。
+		AdminRealm string `json:"admin_realm"`
 		// APIKeys 入口密钥列表：用于调用推理端点，可绑定域（空=跟随默认域）并附带
 		// 可选模型/账号限制与并发/每日限额。普通入口密钥不能访问面板与管理接口。
 		// 旧 api_key 与 WB2A_API_KEY 作为管理密钥保留，不写入本列表。
@@ -1753,6 +1757,16 @@ func (c *Config) normalizeGateway() error {
 			return fmt.Errorf("gateway.default_realm: %w", err)
 		}
 		c.Gateway.DefaultRealm = r
+	}
+	rawAdminRealm := strings.TrimSpace(c.Gateway.AdminRealm)
+	if rawAdminRealm == "" {
+		c.Gateway.AdminRealm = ""
+	} else {
+		r, err := entry.CanonicalRealm(rawAdminRealm)
+		if err != nil {
+			return fmt.Errorf("gateway.admin_realm: %w", err)
+		}
+		c.Gateway.AdminRealm = r
 	}
 	keys, err := entry.NormalizeKeys(c.Gateway.APIKeys)
 	if err != nil {

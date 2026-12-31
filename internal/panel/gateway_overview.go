@@ -57,6 +57,30 @@ func (p *Panel) gatewayDefaultRealmValue() string {
 	return entry.RealmCN
 }
 
+// gatewayAdminRealmValue 读取管理密钥绑定域（live 优先，其次只读配置快照）；
+// 空串表示跟随默认域。
+func (p *Panel) gatewayAdminRealmValue() string {
+	if p != nil && p.cfg.Live != nil {
+		if r, ok := normalizeGatewayRealm(p.cfg.Live.Load().AdminRealm); ok {
+			return r
+		}
+		return ""
+	}
+	if p != nil && p.cfg.LoadConfig != nil {
+		if cfg, err := p.cfg.LoadConfig(); err == nil && cfg != nil {
+			if root, err := configRootMap(cfg); err == nil {
+				gw := sectionMap(root, "gateway")
+				if raw, ok := gw["admin_realm"].(string); ok {
+					if r, ok := normalizeGatewayRealm(raw); ok {
+						return r
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // gatewayEntryKeys 读取当前入口密钥列表（live 优先，其次只读配置快照）。
 func (p *Panel) gatewayEntryKeys() []entry.APIKey {
 	if p != nil && p.cfg.Live != nil {
@@ -169,7 +193,14 @@ func (p *Panel) buildGatewayOverviewFor(defaultRealm string) map[string]any {
 	}
 	effective := unboundEnabled
 	if p.gatewayAdminKey() != "" {
-		effective++ // 管理密钥也可调用推理且跟随默认域
+		// 管理密钥也可调用推理：未绑定域时跟随默认域；绑定域时计入对应域。
+		if adminRealm, ok := normalizeGatewayRealm(p.gatewayAdminRealmValue()); ok && adminRealm != "" {
+			if rs := stats[adminRealm]; rs != nil {
+				rs.boundKeys++
+			}
+		} else {
+			effective++
+		}
 	}
 	if rs := stats[defaultRealm]; rs != nil {
 		effective += rs.boundKeys

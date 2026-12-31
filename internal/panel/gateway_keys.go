@@ -73,10 +73,14 @@ func gatewayKeyRow(k entry.APIKey, isAdmin bool) map[string]any {
 	return row
 }
 
-func gatewayAdminRow(admin string) map[string]any {
-	return gatewayKeyRow(entry.APIKey{
-		ID: gatewayAdminKeyID, Name: "管理密钥", Key: admin, Enabled: true,
+func (p *Panel) gatewayAdminRow(admin string) map[string]any {
+	realm := p.gatewayAdminRealmValue()
+	row := gatewayKeyRow(entry.APIKey{
+		ID: gatewayAdminKeyID, Name: "管理密钥", Key: admin, Realm: realm, Enabled: true,
 	}, true)
+	row["realm"] = realm
+	row["verify"] = p.gatewayAdminVerifyResult(admin)
+	return row
 }
 
 func nonNilStrings(in []string) []string {
@@ -112,7 +116,7 @@ func (p *Panel) gatewayKeysPayload() map[string]any {
 	deleted := make([]map[string]any, 0)
 	admin := p.gatewayAdminKey()
 	if admin != "" {
-		keys = append(keys, gatewayAdminRow(admin))
+		keys = append(keys, p.gatewayAdminRow(admin))
 	}
 	for _, k := range all {
 		if k.Deleted() {
@@ -139,7 +143,7 @@ func (p *Panel) gatewayKeysPayload() map[string]any {
 		"deleted_keys": deleted,
 	}
 	if admin != "" {
-		ar := gatewayAdminRow(admin)
+		ar := p.gatewayAdminRow(admin)
 		out["admin_key"] = ar
 		out["management_key"] = ar
 	} else {
@@ -568,7 +572,11 @@ func (p *Panel) updateGatewayKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isGatewayAdminReservedID(id) {
-		writeErr(w, http.StatusBadRequest, "管理密钥不能通过入口密钥 API 修改或删除")
+		if !strings.EqualFold(id, gatewayAdminKeyID) {
+			writeErr(w, http.StatusBadRequest, "管理密钥不能通过入口密钥 API 修改或删除")
+			return
+		}
+		p.updateGatewayAdminRealm(w, r)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -600,6 +608,90 @@ func (p *Panel) updateGatewayKey(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// updateGatewayAdminRealm PATCH /panel/api/gateway/keys/__admin__：
+// 只允许修改管理密钥绑定域；明文、名称、启停、限制与删除仍走既有配置/拒绝路径。
+func (p *Panel) updateGatewayAdminRealm(w http.ResponseWriter, r *http.Request) {
+	if p.gatewayAdminKey() == "" {
+		writeErr(w, http.StatusBadRequest, "尚未配置管理密钥")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "read body: "+err.Error())
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(fields) != 1 {
+		writeErr(w, http.StatusBadRequest, "管理密钥只允许修改绑定域 realm")
+		return
+	}
+	realmRaw, ok := fields["realm"]
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "管理密钥只允许修改绑定域 realm")
+		return
+	}
+	var rawRealm string
+	if err := json.Unmarshal(realmRaw, &rawRealm); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_realm: realm 必须是字符串")
+		return
+	}
+	realm := ""
+	if trimmed := strings.TrimSpace(rawRealm); trimmed != "" {
+		normalized, err := entry.CanonicalRealm(trimmed)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		realm = normalized
+	}
+	// 持久化：优先注入回调；否则复用既有 LoadConfig/SaveConfig 路径。
+	if p.cfg.SetGatewayAdminRealm != nil {
+		if err := p.cfg.SetGatewayAdminRealm(realm); err != nil {
+			writeErr(w, http.StatusInternalServerError, "admin_realm save failed: "+err.Error())
+			return
+		}
+	} else if p.cfg.LoadConfig != nil && p.cfg.SaveConfig != nil {
+		cfg, err := p.cfg.LoadConfig()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "load config: "+err.Error())
+			return
+		}
+		root, err := configRootMap(cfg)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "parse config: "+err.Error())
+			return
+		}
+		gw := sectionMap(root, "gateway")
+		gw["admin_realm"] = realm
+		root["gateway"] = gw
+		body, err := json.Marshal(root)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "marshal config: "+err.Error())
+			return
+		}
+		if _, err := p.cfg.SaveConfig(body); err != nil {
+			writeErr(w, http.StatusInternalServerError, "admin_realm save failed: "+err.Error())
+			return
+		}
+	} else {
+		writeErr(w, http.StatusNotImplemented, "gateway admin realm API not available")
+		return
+	}
+	// 写盘成功后才更新 live；只改管理密钥绑定域，其余热配置字段保持不变。
+	if p.cfg.Live != nil {
+		snap := p.cfg.Live.Load()
+		snap.AdminRealm = realm
+		p.cfg.Live.Store(snap)
+	}
+	out := p.gatewayKeysPayload()
+	out["key"] = out["admin_key"]
 	writeJSON(w, http.StatusOK, out)
 }
 

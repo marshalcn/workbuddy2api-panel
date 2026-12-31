@@ -70,8 +70,9 @@ func TestGatewayKeyVerifyEndpoint(t *testing.T) {
 	if code, _, _ := keysPanelReq(t, p, admin, http.MethodPost, "/panel/api/gateway/keys/missing/verify", ""); code != http.StatusNotFound {
 		t.Fatalf("不存在密钥 verify 应 404，got %d", code)
 	}
-	if code, _, _ := keysPanelReq(t, p, admin, http.MethodPost, "/panel/api/gateway/keys/__admin__/verify", ""); code != http.StatusBadRequest {
-		t.Fatalf("管理密钥 verify 应 400，got %d", code)
+	_, adminVerify, _ := keysPanelReq(t, p, admin, http.MethodPost, "/panel/api/gateway/keys/__admin__/verify", "")
+	if adminVerify["effective"] != true || adminVerify["effective_realm"] != "global" || adminVerify["realm_source"] != "default" {
+		t.Fatalf("管理密钥 verify 应生效并跟随当前默认域 global：%+v", adminVerify)
 	}
 
 	// 列表每行带 verify 摘要，页面首屏即可显示是否生效；响应仍不含明文。

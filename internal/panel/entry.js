@@ -433,19 +433,31 @@
       '</div>';
   }
 
+  function entryRealmSelectHTML(k, isAdmin) {
+    var id = escapeHTML((k && k.id) || (isAdmin ? '__admin__' : ''));
+    var realm = normalizeRealm(k && k.realm, false) || '';
+    function option(value, label) {
+      return '<option value="' + value + '"' + (realm === value ? ' selected' : '') + '>' + label + '</option>';
+    }
+    return '<select class="entry-key-realm-select" data-key-realm-select="1" data-key-realm-id="' + id + '"' +
+      ' title="' + (isAdmin ? '管理密钥绑定域（只影响推理落域，不影响管理面权限）' : '绑定域（只影响该密钥的推理落域）') + '">' +
+      option('', '跟随默认域') + option('cn', '国内版 CN') + option('global', '国际版 Global') +
+      '</select>';
+  }
+
   function entryKeyRowHTML(k, isAdmin) {
     if (isAdmin) {
       var adminMasked = k.masked || k.key_masked || '';
       return '<tr class="entry-key-admin-row" data-key-id="' + escapeHTML(k.id || '__admin__') + '" data-admin="true">' +
         '<td><div class="entry-key-name">' + escapeHTML(k.name || '管理密钥') + '</div>' +
           '<div class="entry-key-id">' + escapeHTML(k.id || '__admin__') + '</div>' +
-          '<div class="entry-key-badges"><span class="entry-badge entry-badge-admin">管理密钥</span><span class="entry-badge entry-badge-disabled">不可删除</span></div></td>' +
+          '<div class="entry-key-badges"><span class="entry-badge entry-badge-admin">管理密钥</span><span class="entry-badge entry-badge-disabled">不可删除</span></div>' +
+          entryKeyVerifyHTML(k) + '</td>' +
         '<td><code class="entry-key-secret">' + escapeHTML(adminMasked) + '</code>' +
-          '<div class="entry-key-id">由配置文件 api_key / WB2A_API_KEY 维护，不可在入口密钥列表修改或删除</div></td>' +
-        '<td><span class="entry-badge entry-badge-realm">跟随默认域</span></td>' +
-        '<td><span class="entry-badge entry-badge-enabled">启用</span></td>' +
-        '<td colspan="3"><div class="entry-key-limits">可管理面板并调用推理；管理密钥不绑定域，列表中只读标记。</div></td>' +
-        '<td><span class="note">不可删除</span></td>' +
+          '<div class="entry-key-id">由配置文件 api_key / WB2A_API_KEY 维护，不可在入口密钥列表修改明文或删除</div></td>' +
+        '<td>' + entryRealmSelectHTML(k, true) +
+          '<div class="entry-key-limits">管理密钥只影响推理落域，不影响管理面权限；修改绑定域不会改变明文或使旧密钥失效。</div></td>' +
+        '<td><span class="entry-badge entry-badge-enabled">启用</span><div class="note">不可删除</div></td>' +
         '</tr>';
     }
     var id = escapeHTML(k.id);
@@ -869,6 +881,38 @@
         renderEntryKeysUI();
         return false;
       });
+  }
+
+  function changeGatewayKeyRealm(id, rawRealm) {
+    id = String(id || '').trim();
+    if (!id) return Promise.resolve(false);
+    var raw = rawRealm == null ? '' : String(rawRealm).trim();
+    var realm = '';
+    if (raw) {
+      realm = normalizeRealm(raw, false);
+      if (!realm) {
+        notify('绑定域只支持国内版 CN / 国际版 Global / 跟随默认域', 'err');
+        renderEntryKeysUI();
+        return Promise.resolve(false);
+      }
+    }
+    var isAdmin = id === '__admin__';
+    return entryApi('gateway/keys/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ realm: realm })
+    }).then(function (resp) {
+      if (!applyKeysPayload(resp)) {
+        return refreshGatewayKeys(true).then(function () { renderEntryKeysUI(); return false; });
+      }
+      renderEntryKeysUI();
+      notify((isAdmin ? '管理密钥' : '入口密钥') + '绑定域已更新并热生效', 'ok');
+      emit('keys-change', { id: id, action: 'realm', realm: realm });
+      return true;
+    }).catch(function (e) {
+      notify((isAdmin ? '修改管理密钥绑定域失败：' : '修改入口密钥绑定域失败：') + ((e && e.message) || e), 'err');
+      renderEntryKeysUI();
+      return false;
+    });
   }
 
   function deleteEntryKey(id) {
@@ -1319,6 +1363,12 @@
           handleEntryKeyAction(name, id).catch(function () {});
         }
       });
+      keysBox.addEventListener('change', function (ev) {
+        var sel = ev.target && ev.target.closest ? ev.target.closest('[data-key-realm-select]') : null;
+        if (!sel) return;
+        var keyID = sel.getAttribute('data-key-realm-id') || sel.getAttribute('data-key-id') || '';
+        changeGatewayKeyRealm(keyID, sel.value).catch(function () {});
+      });
     }
     if (keyForm) {
       keyForm.addEventListener('submit', function (ev) {
@@ -1430,6 +1480,7 @@
     switchDefaultRealm: switchDefaultRealm,
     entryKeyRowHTML: entryKeyRowHTML,
     entryKeysHTML: entryKeysHTML,
+    changeGatewayKeyRealm: changeGatewayKeyRealm,
     getKeys: function () { return keysPayload; },
     refreshGatewayKeys: refreshGatewayKeys,
     openEntryKeyForm: openEntryKeyForm,

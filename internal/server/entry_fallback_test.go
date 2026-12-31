@@ -347,6 +347,31 @@ func TestRealmFallbackBlockedMatrix(t *testing.T) {
 	}
 }
 
+// TestRealmFallbackBoundAdminNoFallback 管理密钥绑定 global 时不触发跨域回退。
+func TestRealmFallbackBoundAdminNoFallback(t *testing.T) {
+	f := &fallbackFake{
+		cnCatalog:     routeCatalog("shared"),
+		globalCatalog: routeCatalog("shared"),
+		globalStatus:  429,
+		globalBody:    `{"code":6004,"msg":"model rate limit"}`,
+	}
+	live := livecfg.New(livecfg.Snapshot{
+		APIKey:               "sk-admin-123456",
+		AdminRealm:           entry.RealmGlobal,
+		DefaultRealm:         entry.RealmGlobal,
+		RealmFallbackEnabled: true,
+	})
+	h := newRealmFallbackHandler(t, f, live, true)
+	fallbackSnapshot(t, h, f)
+	rec := postFallbackChat(t, h, "/v1/chat/completions", "shared", "sk-admin-123456", nil)
+	if rec.Code != 429 {
+		t.Fatalf("绑定 global 的管理密钥不应回退：code=%d body=%s", rec.Code, rec.Body)
+	}
+	if hosts := f.postHosts(); len(hosts) != 1 || hosts[0] != "gl.example" {
+		t.Fatalf("绑定管理密钥 post hosts=%v", hosts)
+	}
+}
+
 // TestRealmFallbackStreamCommittedNoRetry 已写出 SSE 首帧后即使后续失败也不回退。
 func TestRealmFallbackStreamCommittedNoRetry(t *testing.T) {
 	const firstFrame = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"shared\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}\n\n"

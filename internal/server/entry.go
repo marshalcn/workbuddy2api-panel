@@ -72,6 +72,16 @@ type gatewayAuthResult struct {
 	OK    bool
 }
 
+// adminEntryAuthInfo 管理密钥的入口身份：绑定域只影响推理落域，管理面权限由 Admin 标记。
+func adminEntryAuthInfo(adminRealm string) entryAuthInfo {
+	info := entryAuthInfo{Admin: true}
+	if r, ok := entry.NormalizeRealm(adminRealm); ok {
+		info.KeyRealm = r
+		info.KeyBound = true
+	}
+	return info
+}
+
 // authenticateGateway 校验推理端点凭据：管理密钥（api_key）或启用中的入口密钥。
 // 没有任何管理密钥且未配置入口密钥时保持老的“不鉴权”行为。
 func (h *Handler) authenticateGateway(r *http.Request) gatewayAuthResult {
@@ -81,7 +91,7 @@ func (h *Handler) authenticateGateway(r *http.Request) gatewayAuthResult {
 		return gatewayAuthResult{OK: true}
 	}
 	if adminKey != "" && httpauth.VerifyBearer(r, adminKey) {
-		return gatewayAuthResult{Info: entryAuthInfo{Admin: true}, OK: true}
+		return gatewayAuthResult{Info: adminEntryAuthInfo(snap.AdminRealm), OK: true}
 	}
 	if tok := bearerToken(r); tok != "" {
 		if k, ok := snap.LookupEntryKey(tok); ok {
@@ -116,7 +126,7 @@ func (h *Handler) authenticateAdmin(r *http.Request) gatewayAuthResult {
 		return gatewayAuthResult{OK: true}
 	}
 	if adminKey != "" && httpauth.VerifyBearer(r, adminKey) {
-		return gatewayAuthResult{Info: entryAuthInfo{Admin: true}, OK: true}
+		return gatewayAuthResult{Info: adminEntryAuthInfo(snap.AdminRealm), OK: true}
 	}
 	return gatewayAuthResult{}
 }

@@ -92,6 +92,9 @@ type Snapshot struct {
 	// DefaultRealm 网关默认域（config gateway.default_realm，cn / global）：请求
 	// 没有显式入口、密钥也未绑定域时使用；空 = 兜底 cn。热生效。
 	DefaultRealm string
+	// AdminRealm 单一管理密钥绑定域（config gateway.admin_realm，cn / global）：
+	// 空 = 跟随默认域；只影响管理密钥发起推理请求的落域，不影响管理面权限。热生效。
+	AdminRealm string
 	// APIKeys 入口密钥只读副本（config gateway.api_keys，已归一化，仅启用项参与
 	// 鉴权；密钥原文只在这里与配置里，日志/归档不得输出）。热生效。
 	APIKeys []entry.APIKey

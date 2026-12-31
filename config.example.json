@@ -5,6 +5,8 @@
     "_comment": "入口化（国际版/国内版）：由入口密钥绑定域 / 显式声明 / 默认域决定走哪个域，模型名一律裸名。旧 api_key 与 WB2A_API_KEY 是管理密钥（可管理面板与调用推理）；gateway.api_keys 是普通入口密钥（只能调用推理端点，配置它们时必须同时存在有效管理密钥）。入口优先级：入口密钥绑定域 > X-Realm / ?realm= > default_realm > cn（密钥绑定域优先时忽略显式声明；不再支持 /cn、/intl 路径前缀，旧路径返回 400 entry_path_removed；请求模型名带 cn:/global:/intl: 旧前缀返回 400 legacy_model_prefix_removed）。未绑定密钥的显式声明冲突返回 400 entry_conflict，非法域返回 400 invalid_realm，intl 等价于 global。",
     "_default_realm_comment": "网关默认域：cn（国内版）或 global（国际版，也接受 intl）。热生效，面板可一键切换并落盘。老配置缺 gateway 节时按 cn 启动。",
     "default_realm": "cn",
+    "_admin_realm_comment": "单一管理密钥（api_key / WB2A_API_KEY）绑定域：空=跟随默认域；cn / global（接受 intl 归一化为 global）。只影响管理密钥发起推理请求的落域，不影响面板与管理接口权限；热生效，修改绑定域不改变明文、不使旧管理密钥失效。",
+    "admin_realm": "",
     "_api_keys_comment": "入口密钥列表（默认空）。每项字段：id（唯一非空）、name、key（唯一非空、不含空白、至少 8 位、不得与 api_key 重复）、realm（空=跟随默认域 / cn / global / intl）、enabled（缺省 true）、models（裸名白名单，空=不限）、accounts（账号白名单，空=不限）、max_concurrent（在途并发上限，0=不限）、daily_credit_limit（每日 credit 上限，0=不限）。示例见 _api_keys_example（仅说明字段，不参与解析）；删除为软删除：抹除 key 原文并停用，保留 id/name 供历史归属。",
     "_api_keys_example": [
       {

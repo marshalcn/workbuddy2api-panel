@@ -109,6 +109,58 @@ func TestEntryRealmFromKeyAndExplicit(t *testing.T) {
 	}
 }
 
+// TestEntryAdminKeyRealmBinding 管理密钥绑定域后，推理请求按绑定域落域并忽略显式声明；
+// 未绑定时仍可被 X-Realm / ?realm= 覆盖。
+func TestEntryAdminKeyRealmBinding(t *testing.T) {
+	f := entryTestFake()
+	h := entryRealmTestHandler(t, f, livecfg.Snapshot{
+		APIKey:       "sk-admin-123456",
+		AdminRealm:   entry.RealmGlobal,
+		DefaultRealm: entry.RealmCN,
+		APIKeys:      []entry.APIKey{{ID: "cn", Key: "sk-cn-111111", Realm: entry.RealmCN, Enabled: true}},
+	})
+	// 绑定 global：即使带 ?realm=cn 与非法 X-Realm=moon，也忽略显式声明并落到 global。
+	rec := postEntryChat(h, "/v1/chat/completions?realm=cn", "deepseek-v4.1-flash", "sk-admin-123456", "moon")
+	if rec.Code != 200 {
+		t.Fatalf("绑定域管理密钥应忽略显式声明：status=%d body=%s", rec.Code, rec.Body)
+	}
+	if host, sent := f.last(); host != "gl.example" || sentModel(t, sent) != "deepseek-v4.1-flash" {
+		t.Fatalf("管理密钥绑定 global 应打到 global，host=%s sent=%s", host, sent)
+	}
+	// 绑定域只影响推理：有效管理密钥仍可访问管理面（由面板测试覆盖），不因绑定域被拒绝。
+	rec = postEntryChat(h, "/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "")
+	if rec.Code != 200 {
+		t.Fatalf("绑定域管理密钥裸请求应成功：status=%d body=%s", rec.Code, rec.Body)
+	}
+	if host, _ := f.last(); host != "gl.example" {
+		t.Fatalf("管理密钥绑定 global 裸请求应落到 global，host=%s", host)
+	}
+
+	// 热切换绑定域：改 live 快照后下一请求立即落 cn。
+	snap := h.loadLive()
+	snap.AdminRealm = entry.RealmCN
+	h.cfg.Live.Store(snap)
+	rec = postEntryChat(h, "/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "global")
+	if rec.Code != 200 {
+		t.Fatalf("绑定 cn 管理密钥应忽略 X-Realm=global：status=%d body=%s", rec.Code, rec.Body)
+	}
+	if host, _ := f.last(); host != "cn.example" {
+		t.Fatalf("管理密钥热绑定 cn 应落到 cn，host=%s", host)
+	}
+
+	// 清空绑定域：恢复显式声明生效。
+	snap = h.loadLive()
+	snap.AdminRealm = ""
+	h.cfg.Live.Store(snap)
+	rec = postEntryChat(h, "/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "global")
+	if rec.Code != 200 {
+		t.Fatalf("未绑定管理密钥 + X-Realm=global 应成功：status=%d body=%s", rec.Code, rec.Body)
+	}
+	if host, _ := f.last(); host != "gl.example" {
+		t.Fatalf("未绑定管理密钥 X-Realm=global 应落到 global，host=%s", host)
+	}
+}
+
 // TestEntryRemovedPathPrefix 路径前缀入口已移除：有效凭据返回 400 entry_path_removed，
 // 无/错凭据仍 401；不再剥离前缀路由。
 func TestEntryRemovedPathPrefix(t *testing.T) {

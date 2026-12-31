@@ -2497,10 +2497,10 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <label class="fld"><span class="lb">监听地址</span>
                 <input name="listen" placeholder=":7863">
                 <span class="hint">改动需重启进程</span></label>
-              <label class="fld"><span class="lb">API 密钥</span>
+              <label class="fld"><span class="lb">管理密钥</span>
                 <div class="inline"><input name="api_key" id="cfgKey" type="password" placeholder="留空 = 不鉴权">
                 <button type="button" id="btnEye">显示</button></div>
-                <span class="hint">立即生效（含面板自身）</span></label>
+                <span class="hint">立即生效（含面板自身）。这是唯一的管理密钥：只有轮换明文才会使旧密钥失效；修改绑定域不会改变明文或使其它密钥失效。管理密钥绑定域在下方密钥列表的管理密钥行切换，只影响推理落域，不影响管理面权限。</span></label>
             </div>
             </div>
           </div>

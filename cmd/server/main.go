@@ -462,6 +462,7 @@ func main() {
 	live := livecfg.New(livecfg.Snapshot{
 		APIKey:                cfg.APIKey,
 		DefaultRealm:          cfg.Gateway.DefaultRealm,
+		AdminRealm:            cfg.Gateway.AdminRealm,
 		APIKeys:               cfg.EntryKeys(),
 		RealmFallbackEnabled:  cfg.Gateway.RealmFallbackEnabled,
 		SoftCooldown:          cfg.SoftRateDur,
@@ -652,6 +653,21 @@ func main() {
 			defer configSaveMu.Unlock()
 			patch, _ := json.Marshal(map[string]any{
 				"gateway": map[string]any{"default_realm": realm},
+			})
+			if _, err := saveConfig(patch, *cfgPath, live, p, up, sch, gw, pn, cfg); err != nil {
+				return err
+			}
+			if saved, loadErr := Load(*cfgPath); loadErr == nil {
+				updateManager.Configure(updateSettingsFrom(saved))
+			}
+			return nil
+		},
+		// 管理密钥绑定域：与默认域同一路径，只提交 gateway.admin_realm。
+		SetGatewayAdminRealm: func(realm string) error {
+			configSaveMu.Lock()
+			defer configSaveMu.Unlock()
+			patch, _ := json.Marshal(map[string]any{
+				"gateway": map[string]any{"admin_realm": realm},
 			})
 			if _, err := saveConfig(patch, *cfgPath, live, p, up, sch, gw, pn, cfg); err != nil {
 				return err
@@ -1262,6 +1278,7 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	live.Store(livecfg.Snapshot{
 		APIKey:                newCfg.APIKey,
 		DefaultRealm:          newCfg.Gateway.DefaultRealm,
+		AdminRealm:            newCfg.Gateway.AdminRealm,
 		APIKeys:               newCfg.EntryKeys(),
 		RealmFallbackEnabled:  newCfg.Gateway.RealmFallbackEnabled,
 		SoftCooldown:          newCfg.SoftRateDur,
