@@ -25,7 +25,7 @@ const segNarrateContinue = `data: {"id":"n2","choices":[{"index":0,"delta":{"con
 	"data: [DONE]\n\n"
 
 // agentBody 工具类请求：声明了工具，历史里有工具轮。
-const agentBody = `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+const agentBody = `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 	`"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 	`"messages":[{"role":"user","content":"查 user-store 的批量赋值"},` +
 	`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
@@ -135,7 +135,7 @@ func mustMsgs(t *testing.T, body string) []any {
 // TestNoNarrationRescueWithoutToolTurn 只声明工具、历史里没有工具轮（闲聊/角色扮演）
 // 不救：它们用冒号收尾是正常文风，续写会污染回答。
 func TestNoNarrationRescueWithoutToolTurn(t *testing.T) {
-	body := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	body := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"read_file"}}],` +
 		`"messages":[{"role":"user","content":"你好"}]}`
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, segNarrateContinue })

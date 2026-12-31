@@ -101,9 +101,6 @@ type Snapshot struct {
 	// RealmFallbackEnabled 跨入口回退开关（config gateway.realm_fallback_enabled，
 	// 默认关闭；仅 global → cn 单向且显式入口不回退）。热生效。
 	RealmFallbackEnabled bool
-	// LegacyModelPrefix 旧模型域前缀兼容窗口（config gateway.legacy_model_prefix）：
-	// 老配置升级默认开启、新配置默认关闭。热生效。
-	LegacyModelPrefix bool
 }
 
 // SessionTuning 会话粘性 TTL 的运行期设置。

@@ -64,8 +64,8 @@ func TestEmbeddingsRespectsModelPolicy(t *testing.T) {
 		want            int
 	}{
 		{"allowlist rejects", `{"model":"bge-m3","input":["a","b"]}`, []string{"cn:other"}, nil, 400},
-		{"hidden rejects", `{"model":"cn:bge-m3","input":["a","b"]}`, nil, []string{"cn:bge-m3"}, 400},
-		{"explicit realm rejects", `{"model":"global:bge-m3","realm":"cn","input":["a","b"]}`, []string{"global:bge-m3"}, nil, 400},
+		{"hidden rejects", `{"model":"bge-m3","input":["a","b"]}`, nil, []string{"cn:bge-m3"}, 400},
+		{"explicit realm rejects", `{"model":"bge-m3","realm":"cn","input":["a","b"]}`, []string{"global:bge-m3"}, nil, 400},
 		{"allowed succeeds", `{"model":"bge-m3","input":["a","b"]}`, []string{"cn:bge-m3"}, nil, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -348,7 +348,7 @@ func TestEmbeddingsRealmPrefixStripped(t *testing.T) {
 	f := &embedFake{status: 200, body: `{"code":0,"model":"bge-m3","data":[{"embedding":[0.1]}],` +
 		`"usage":{"total_tokens":3}}`}
 	h := embedHandler(t, f, true)
-	rec := postEmbeddings(h, `{"model":"cn:bge-m3","input":"你好"}`)
+	rec := postEmbeddings(h, `{"model":"bge-m3","input":"你好"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}

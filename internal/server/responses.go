@@ -64,8 +64,14 @@ func (h *Handler) responses(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	// 先校验请求模型名（旧域前缀直接 400，先于白名单与托管工具探测/出图）。
+	modelRaw := chatBodyModel(chat)
+	if _, merr := h.resolveEntryModel(r, modelRaw); merr != nil {
+		writeEntryError(w, merr, false)
+		return
+	}
 	// 入口密钥模型白名单先于托管工具探测/出图：被拒模型不能先触达上游。
-	if !h.entryKeyAllowsChatModel(r, chatBodyModel(chat)) {
+	if !h.entryKeyAllowsChatModel(r, modelRaw) {
 		writeEntryKeyLimitError(w, r, http.StatusForbidden, "key_restricted",
 			"this entry API key is not allowed to use the requested model")
 		return

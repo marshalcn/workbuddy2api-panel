@@ -37,11 +37,11 @@ type Config struct {
 	AuthDir   string `json:"auth_dir"`   // %APPDATA%\workbuddy2api（旧目录自动迁移）
 	StateFile string `json:"state_file"` // ./data/state.json
 
-	// Gateway 入口化配置：默认域、入口密钥列表、跨入口回退与旧模型前缀兼容窗口。
+	// Gateway 入口化配置：默认域、入口密钥列表与跨入口回退。
 	// 这些字段经 livecfg 快照热生效（面板保存即生效，无需重启）。
 	Gateway struct {
 		// DefaultRealm 网关默认域（"cn" / "global"，接受 "intl" 归一化为 "global"）。
-		// 请求没有显式路径入口、密钥未绑定域、也没有 X-Realm/?realm= 时使用；
+		// 请求密钥未绑定域、也没有 X-Realm/?realm= 时使用；
 		// 空值归一化为 "cn"（保持老部署默认行为）。
 		DefaultRealm string `json:"default_realm"`
 		// APIKeys 入口密钥列表：用于调用推理端点，可绑定域（空=跟随默认域）并附带
@@ -51,9 +51,6 @@ type Config struct {
 		// RealmFallbackEnabled 跨入口回退开关（默认 false）：仅 global → cn 单向，
 		// 仅对未显式绑定入口的请求生效，专属模型不回退。
 		RealmFallbackEnabled bool `json:"realm_fallback_enabled"`
-		// LegacyModelPrefix 旧模型域前缀（cn: / global:）兼容窗口。老配置升级
-		//（文件里没有 gateway 节）默认开启；新配置/显式 gateway 节缺该键默认关闭。
-		LegacyModelPrefix bool `json:"legacy_model_prefix"`
 	} `json:"gateway"`
 
 	// DNSServers 出站解析用的 DNS 服务器（空 = 用系统解析器）；也可用 WB2A_DNS 覆盖
@@ -1079,8 +1076,7 @@ func Default() *Config {
 		AuthDir:   defaultAuthDir(),
 		StateFile: "./data/state.json",
 	}
-	// 入口化默认值：默认域 cn（老部署行为零变化）；legacy_model_prefix 默认 false
-	//（新生成配置关闭旧前缀；加载缺 gateway 节的老配置时在 ParseConfigInto 里翻成 true）。
+	// 入口化默认值：默认域 cn（老部署行为零变化）。
 	c.Gateway.DefaultRealm = entry.RealmCN
 	c.Cooldown.SoftRate = "600s"
 	c.Cooldown.SoftRateMax = "2h"
@@ -1291,14 +1287,6 @@ func FillMissingConfigKeys(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 老配置（没有 gateway 节）补齐入口配置时，兼容窗口要按升级策略默认开启：
-	// 这里补进去的 legacy_model_prefix 必须是 true，否则下次启动会因「已有 gateway
-	// 节」被判成新配置而悄悄关闭兼容窗口。
-	if _, hasGateway := cur["gateway"]; !hasGateway {
-		if gw, ok := def["gateway"].(map[string]any); ok {
-			gw["legacy_model_prefix"] = true
-		}
-	}
 	added := mergeMissingKeys(cur, def, "")
 	if len(added) == 0 {
 		return nil, nil
@@ -1359,42 +1347,13 @@ func mergeMissingKeys(dst, def map[string]any, prefix string) []string {
 // UTF-8 BOM 在这里剥（saveConfig 用 os.ReadFile 直读，不过 safefile.Read）。
 func ParseConfigInto(raw []byte, c *Config) (*Config, error) {
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-	hasGateway, hasLegacyPrefix := gatewayConfigPresence(raw)
 	if err := json.Unmarshal(raw, c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	// legacy_model_prefix 的默认值取决于配置是否已经入口化（迁移策略）：
-	//   - 文件里没有 gateway 节：老配置，兼容窗口默认开启（零手工迁移）；
-	//   - 有 gateway 节但省略该键：新配置，默认关闭；
-	//   - 显式写了该键：以文件值为准（json.Unmarshal 已覆盖）。
-	if !hasGateway {
-		c.Gateway.LegacyModelPrefix = true
-	} else if !hasLegacyPrefix {
-		c.Gateway.LegacyModelPrefix = false
 	}
 	if err := c.normalize(); err != nil {
 		return nil, err
 	}
 	return c, nil
-}
-
-// gatewayConfigPresence 探测原始配置里是否存在 gateway 节与 legacy_model_prefix 键。
-// 解析失败时返回 false,false，随后正式 Unmarshal 会报出具体错误。
-func gatewayConfigPresence(raw []byte) (hasGateway, hasLegacyPrefix bool) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return false, false
-	}
-	gwRaw, ok := top["gateway"]
-	if !ok {
-		return false, false
-	}
-	var gw map[string]json.RawMessage
-	if err := json.Unmarshal(gwRaw, &gw); err != nil {
-		return true, false
-	}
-	_, hasLegacyPrefix = gw["legacy_model_prefix"]
-	return true, hasLegacyPrefix
 }
 
 // ParseConfig 基于默认值解析一段配置 JSON（等价于 Load 的文件分支，但不读环境变量）。

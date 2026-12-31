@@ -3464,22 +3464,14 @@ function collectConfig() {
     }
     if (v !== undefined) put(out, path, v);
   }
-  // 跨入口回退开关（#18）：只在值变化时下发——「没碰过入口配置」的保存不给老配置物化
-  // gateway 节（getConfig 回显的是归一化结构，不能据其判断磁盘形状）。下发时显式保留
-  // 当前生效的 legacy_model_prefix：gateway 节一旦落盘，缺该键会被按「新配置」语义翻成
-  // false，静默关闭旧前缀兼容窗口（老配置生效值本来就是 true）。
+  // 跨入口回退开关（#18）：只在值变化时下发，未碰过时不额外物化 gateway 节。
   {
     const fb = f.elements['gateway_realm_fallback_enabled'];
     if (fb && fb.type === 'checkbox') {
       const loaded = (typeof cfgLoaded !== 'undefined' && cfgLoaded) ? cfgLoaded : null;
       const gw = (loaded && loaded.gateway) || null;
       const cur = !!(gw && gw.realm_fallback_enabled);
-      if (!!fb.checked !== cur) {
-        const legacy = (gw && Object.prototype.hasOwnProperty.call(gw, 'legacy_model_prefix'))
-          ? !!gw.legacy_model_prefix : true;
-        put(out, ['gateway', 'realm_fallback_enabled'], !!fb.checked);
-        put(out, ['gateway', 'legacy_model_prefix'], legacy);
-      }
+      if (!!fb.checked !== cur) put(out, ['gateway', 'realm_fallback_enabled'], !!fb.checked);
     }
   }
   // 三选一单选组 → 两个既有键（与 CFG_MAP 互不覆盖：上面只回填了 thinking.enabled）。

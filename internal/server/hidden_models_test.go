@@ -111,7 +111,7 @@ func TestModelsHiddenRejectsRealmPrefixedChat(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"cn:glm-5.2","messages":[{"role":"user","content":"hi"}]}`)))
+		strings.NewReader(`{"model":"glm-5.2","messages":[{"role":"user","content":"hi"}]}`)))
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "model_unavailable") {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -173,7 +173,7 @@ func TestModelsHiddenRejectsImages(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"一只猫"}`)))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"一只猫"}`)))
 	if rec.Code != 400 {
 		t.Fatalf("code=%d body=%s（want 400）", rec.Code, rec.Body)
 	}

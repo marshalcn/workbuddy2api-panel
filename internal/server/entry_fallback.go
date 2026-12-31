@@ -82,8 +82,8 @@ func (h *Handler) entryRealmFallbackCandidate(r *http.Request) (realmFallbackReq
 	if ea.Realm != entry.RealmGlobal {
 		return info, false
 	}
-	// 路径 / 密钥绑定 / X-Realm / ?realm= 任一显式声明都不得跨域回退。
-	if !entryFallbackAllowed(r) || ea.KeyBound || ea.PathExplicit {
+	// 密钥绑定 / X-Realm / ?realm= 任一显式声明都不得跨域回退。
+	if !entryFallbackAllowed(r) || ea.KeyBound {
 		return info, false
 	}
 	if strings.TrimSpace(r.URL.Query().Get("realm")) != "" || strings.TrimSpace(r.Header.Get("X-Realm")) != "" {
@@ -201,7 +201,7 @@ func realmFallbackRetryReason(status int, body []byte) (string, bool) {
 		"invalid_api_key", "authentication_error", "key_daily_limit", "key_concurrency_limit",
 		"key_restricted", "key_disabled", "daily_budget_exceeded", "credit_guard_tripped",
 		"model_not_in_entry", "model_unavailable", "invalid_request", "invalid_realm",
-		"entry_conflict", "realm_mismatch", "payload_too_large", "tts_disabled",
+		"entry_conflict", "payload_too_large", "tts_disabled",
 		"embeddings_disabled", "three_d_disabled", "asr_disabled",
 	} {
 		if strings.Contains(low, bad) || strings.Contains(code, bad) {

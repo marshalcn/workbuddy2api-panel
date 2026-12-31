@@ -60,14 +60,17 @@ func (h *Handler) chatBusy(w http.ResponseWriter, r *http.Request) {
 		return set
 	}
 	for _, m := range req.Models {
+		res, merr := h.resolveEntryModel(r, m)
+		if merr != nil {
+			writeEntryError(w, merr, false)
+			return
+		}
 		lvl := busyLevelUnknown
-		if res, merr := h.resolveEntryModel(r, m); merr == nil {
-			if _, ok := knownFor(res.Realm)[res.Bare]; ok {
-				if h.cfg.Pool != nil && h.cfg.Pool.ModelBlockedForRealm(res.Bare, res.Realm).Blocked {
-					lvl = busyLevelBusy
-				} else {
-					lvl = busyLevelIdle
-				}
+		if _, ok := knownFor(res.Realm)[res.Bare]; ok {
+			if h.cfg.Pool != nil && h.cfg.Pool.ModelBlockedForRealm(res.Bare, res.Realm).Blocked {
+				lvl = busyLevelBusy
+			} else {
+				lvl = busyLevelIdle
 			}
 		}
 		out = append(out, map[string]any{"model": m, "busy_level": lvl})

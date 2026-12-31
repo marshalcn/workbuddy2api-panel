@@ -33,7 +33,7 @@ const seg1CheapThinking = `data: {"id":"c1","choices":[{"index":0,"delta":{"reas
 func TestContinueStarvedThinkingWithClientLimitContinues(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newTestContinueReader(t, up,
-		`{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,"reasoning_effort":"max","messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"deepseek-v4.1-flash","max_tokens":8192,"reasoning_effort":"max","messages":[{"role":"user","content":"hi"}]}`,
 		io.NopCloser(strings.NewReader(seg1StarvedThinking)))
 	out, err := io.ReadAll(r)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestContinueStarvedThinkingWithClientLimitContinues(t *testing.T) {
 func TestContinueClientLimitCheapThinkingNoContinue(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newTestContinueReader(t, up,
-		`{"model":"cn:deepseek-v4.1-flash","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"deepseek-v4.1-flash","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`,
 		io.NopCloser(strings.NewReader(seg1CheapThinking)))
 	out, err := io.ReadAll(r)
 	if err != nil {

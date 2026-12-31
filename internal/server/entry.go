@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 
@@ -32,33 +31,11 @@ type entryAuthInfo struct {
 	Admin    bool
 	Limits   entryKeyLimits
 	// Realm 是入口解析后的最终域（cn / global）；Source 标明它来自哪一层。
-	Realm        string
-	Source       entry.Source
-	PathRealm    string
-	PathExplicit bool
-	OriginalPath string
+	Realm  string
+	Source entry.Source
 }
 
 type entryAuthKey struct{}
-
-// entryPathInfo 是路径前缀归一化留下的信息（在鉴权/入口解析之前就已确定）。
-type entryPathInfo struct {
-	Realm        string
-	OriginalPath string
-}
-
-type entryPathKey struct{}
-
-func withEntryPath(r *http.Request, info entryPathInfo) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), entryPathKey{}, info))
-}
-
-func entryPathFrom(r *http.Request) entryPathInfo {
-	if info, ok := r.Context().Value(entryPathKey{}).(entryPathInfo); ok {
-		return info
-	}
-	return entryPathInfo{}
-}
 
 func withEntryAuth(r *http.Request, info entryAuthInfo) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), entryAuthKey{}, info))
@@ -150,21 +127,6 @@ func wantsAnthropicAuthError(r *http.Request) bool {
 	return r.Header.Get("x-api-key") != "" || r.Header.Get("anthropic-version") != ""
 }
 
-// normalizeEntryPath 识别 /cn/... 与 /intl/... 入口前缀并剥掉后交给既有路由。
-// 原路径保留在上下文里，日志/归档仍记录客户端实际请求的 URL。
-func normalizeEntryPath(r *http.Request) *http.Request {
-	realm, rest, ok := entry.ParseEntryPath(r.URL.Path)
-	if !ok {
-		return r
-	}
-	orig := r.URL.Path
-	r2 := r.Clone(r.Context())
-	r2.URL.Path = rest
-	r2.URL.RawPath = ""
-	r2 = withEntryPath(r2, entryPathInfo{Realm: realm, OriginalPath: orig})
-	return r2
-}
-
 // entryRealm 返回请求入口解析后的域。未经过入口解析（如直接调用内部函数）时兜底 cn。
 func entryRealm(r *http.Request) string {
 	if info := entryAuthFrom(r); info.Realm != "" {
@@ -174,7 +136,7 @@ func entryRealm(r *http.Request) string {
 }
 
 func entryExplicitSource(src entry.Source) bool {
-	return src == entry.SourcePath || src == entry.SourceKeyBinding || src == entry.SourceExplicit
+	return src == entry.SourceKeyBinding || src == entry.SourceExplicit
 }
 
 // entryCodedError 携带协议错误码的入口/媒体错误。
@@ -193,16 +155,11 @@ func entryErrorCodeOr(err error, fallback string) string {
 	if errors.As(err, &ce) && ce.code != "" {
 		return ce.code
 	}
-	switch {
-	case errors.Is(err, entry.ErrEntryConflict):
-		return "entry_conflict"
-	case errors.Is(err, entry.ErrInvalidRealm):
-		return "invalid_realm"
-	case errors.Is(err, entry.ErrRealmMismatch):
-		return "realm_mismatch"
-	default:
+	code := entryErrorCode(err)
+	if code == "invalid_request" {
 		return fallback
 	}
+	return code
 }
 
 // entryErrorCode 把纯逻辑层错误映射到协议错误码。
@@ -212,26 +169,29 @@ func entryErrorCode(err error) string {
 		return "entry_conflict"
 	case errors.Is(err, entry.ErrInvalidRealm):
 		return "invalid_realm"
-	case errors.Is(err, entry.ErrRealmMismatch):
-		return "realm_mismatch"
+	case errors.Is(err, entry.ErrLegacyModelPrefixRemoved):
+		return "legacy_model_prefix_removed"
 	default:
 		return "invalid_request"
 	}
 }
 
-// resolveEntry 结合请求路径/密钥/显式声明/默认域解析入口并写回上下文。
+// resolveEntry 结合密钥绑定域/显式声明/默认域解析入口并写回上下文。
 func (h *Handler) resolveEntry(r *http.Request, auth gatewayAuthResult) (*http.Request, error) {
 	if tr := requestTraceFrom(r); tr != nil {
 		tr.captureEntryAuth(auth.Info)
 	}
 	snap := h.loadLive()
-	pathInfo := entryPathFrom(r)
-	explicit, err := entry.ParseExplicitRealm(r.Header.Get("X-Realm"), r.URL.Query().Get("realm"))
-	if err != nil {
-		return r, err
+	explicit := ""
+	// 入口密钥绑定域优先：绑定后完全忽略 X-Realm / ?realm=（包括非法值）。
+	if !auth.Info.KeyBound {
+		var err error
+		explicit, err = entry.ParseExplicitRealm(r.Header.Get("X-Realm"), r.URL.Query().Get("realm"))
+		if err != nil {
+			return r, err
+		}
 	}
 	res, err := entry.ResolveEntry(entry.EntryInput{
-		PathRealm:     pathInfo.Realm,
 		KeyRealm:      auth.Info.KeyRealm,
 		ExplicitRealm: explicit,
 		DefaultRealm:  snap.DefaultRealm,
@@ -242,9 +202,6 @@ func (h *Handler) resolveEntry(r *http.Request, auth gatewayAuthResult) (*http.R
 	info := auth.Info
 	info.Realm = res.Realm
 	info.Source = res.Source
-	info.PathRealm = res.PathRealm
-	info.PathExplicit = pathInfo.Realm != ""
-	info.OriginalPath = pathInfo.OriginalPath
 	info.KeyBound = res.KeyBound
 	r2 := withEntryAuth(r, info)
 	if tr := requestTraceFrom(r2); tr != nil {
@@ -263,26 +220,17 @@ func writeEntryError(w http.ResponseWriter, err error, anthropic bool) {
 	writeOpenAIError(w, http.StatusBadRequest, code, err.Error())
 }
 
-// resolveEntryModel 解析请求模型名：入口域决定默认域，旧前缀按兼容开关处理。
+// resolveEntryModel 解析请求模型名：入口域决定默认域，旧域前缀已移除（带前缀直接 400）。
 func (h *Handler) resolveEntryModel(r *http.Request, rawModel string) (entry.ModelResolution, error) {
 	return h.resolveEntryModelByInfo(entryAuthFrom(r), rawModel)
 }
 
 func (h *Handler) resolveEntryModelByInfo(info entryAuthInfo, rawModel string) (entry.ModelResolution, error) {
-	snap := h.loadLive()
 	entryRealmValue := info.Realm
 	if entryRealmValue == "" {
 		entryRealmValue = entry.RealmCN
 	}
-	allowCross := snap.LegacyModelPrefix && !entryExplicitSource(info.Source)
-	res, err := entry.ResolveModelName(entryRealmValue, rawModel, allowCross)
-	if err != nil {
-		return res, err
-	}
-	if res.LegacyReroute {
-		log.Printf("WARN: [server] legacy model prefix cross-realm reroute: model=%q entry_realm=%s target_realm=%s (legacy_model_prefix=true)", rawModel, entryRealmValue, res.Realm)
-	}
-	return res, nil
+	return entry.ResolveModelName(entryRealmValue, rawModel)
 }
 
 // checkGenerationModelInEntryRealm 已知本域生成模型目录时，若模型不在本域却在另一域
@@ -301,14 +249,12 @@ func (h *Handler) checkGenerationModelInEntryRealm(realm, bare string) (string, 
 		}
 	}
 	otherRealm := entry.RealmGlobal
-	otherPath := "intl"
 	if realm == entry.RealmGlobal {
 		otherRealm = entry.RealmCN
-		otherPath = "cn"
 	}
 	for _, mi := range h.cfg.Upstream.GenerationModels(otherRealm) {
 		if mi.ID == bare {
-			return "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or /" + otherPath + "/v1/... path instead", false
+			return "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key instead", false
 		}
 	}
 	return "", true
@@ -369,8 +315,7 @@ func (h *Handler) checkModelInEntryRealm(realm, bare string) (string, bool) {
 	if !otherKnown || !containsModelName(other, bare) {
 		return "", true
 	}
-	msg := "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or /" +
-		map[string]string{entry.RealmCN: "cn", entry.RealmGlobal: "intl"}[otherRealm] + "/v1/... path instead"
+	msg := "model " + bare + " is not available on the " + realm + " entry; use the " + otherRealm + " entry key or X-Realm instead"
 	return msg, false
 }
 
@@ -383,20 +328,28 @@ func entryRealmFromContext(ctx context.Context) string {
 }
 
 // resolveEntryBodyRealm 处理非对话端点请求体里的兼容 realm 字段。
-// 它等价于显式声明：路径/密钥绑定/X-Realm 等已显式指定时不得矛盾；
-// 仅默认域/兜底产生的结果可被请求体 realm 覆盖（老客户端兼容）。
+// 它等价于显式声明：绑定域密钥优先（完全忽略请求体 realm）；未绑定域时
+// 与既有显式声明（X-Realm / ?realm=）不得矛盾；仅默认域/兜底结果可被覆盖。
 // 返回可能带有更新后入口上下文的请求。
 func (h *Handler) resolveEntryBodyRealm(r *http.Request, raw string) (*http.Request, string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return r, entryRealm(r), nil
 	}
+	info := entryAuthFrom(r)
+	// 入口密钥绑定域优先：绑定后忽略请求体 realm（包括非法值）。
+	if info.KeyBound {
+		current := info.Realm
+		if current == "" {
+			current = entryRealm(r)
+		}
+		return r, current, nil
+	}
 	br, err := entry.CanonicalRealm(raw)
 	if err != nil {
 		return r, "", err
 	}
-	info := entryAuthFrom(r)
-	if entryExplicitSource(info.Source) || info.KeyBound || info.PathExplicit {
+	if entryExplicitSource(info.Source) {
 		current := info.Realm
 		if current == "" {
 			current = entryRealm(r)
@@ -412,10 +365,10 @@ func (h *Handler) resolveEntryBodyRealm(r *http.Request, raw string) (*http.Requ
 }
 
 // entryFallbackAllowed 判断请求是否允许走既有跨域兜底：仅当域来自配置默认或兜底，
-// 路径入口、密钥绑定、显式声明都不得跨域。
+// 密钥绑定、显式声明都不得跨域。
 func entryFallbackAllowed(r *http.Request) bool {
 	info := entryAuthFrom(r)
-	return !entryExplicitSource(info.Source) && !info.KeyBound && !info.PathExplicit
+	return !entryExplicitSource(info.Source) && !info.KeyBound
 }
 
 // defaultEntryRealm 返回无请求上下文（后台 watchdog 等）使用的目录域：配置的

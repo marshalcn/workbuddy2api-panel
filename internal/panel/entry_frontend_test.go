@@ -490,7 +490,7 @@ func TestEntryKeysFrontendStaticContract(t *testing.T) {
 		`id="entryKeyRealm"`, `id="entryKeyEnabled"`, `id="entryKeyModels"`,
 		`id="entryKeyAccounts"`, `id="entryKeyMaxConcurrent"`, `id="entryKeyDailyLimit"`,
 		`id="entryKeySave"`, `id="entryKeyCancel"`, `id="entryKeyFormError"`,
-		"/v1", "/cn/v1", "/intl/v1", "管理密钥", "不可删除", "软删除",
+		"/v1", "绑定域的入口密钥", "管理密钥", "不可删除", "软删除",
 		`class="tbl-wrap"`[:0], // 保持列表可横向滚动（由 entry.js 输出）
 	} {
 		if want == "" {
@@ -1160,9 +1160,9 @@ func TestEntryFallbackAndObservabilityStaticContract(t *testing.T) {
 	}
 }
 
-// #18 行为：配置页回退开关与后端一致——老配置（无 gateway 节）关闭态不下发（不静默
-// 翻起 legacy_model_prefix 兼容窗口），开启时显式补 legacy_model_prefix:true；
-// 已有 gateway 节时半更新照常提交布尔值。
+// #18 行为（入口重构后更新）：配置页回退开关只在值变化时下发
+// gateway.realm_fallback_enabled；旧模型前缀兼容窗口已移除，不再读写
+// legacy_model_prefix（旧配置残留键原样保留但不读取）。
 func TestEntryFallbackToggleCollectConfig(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -1189,21 +1189,22 @@ function run(loaded, checked) {
   ctx.setLoaded(loaded);
   return ctx.collectConfig();
 }
-// 1) 老配置（归一化回显 gateway 缺省关闭）+ 保持关闭 → 不发 gateway 节，磁盘形状不变。
+// 1) 老配置（归一化回显 gateway 缺省关闭，残留 legacy_model_prefix 键）+ 保持关闭
+//    → 不发 gateway 节，磁盘形状不变。
 let out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: false, legacy_model_prefix: true } }, false);
 assert.strictEqual(out.gateway, undefined, '关闭态无变化不得下发 gateway: ' + JSON.stringify(out.gateway));
-// 2) 老配置 + 开启 → 显式带 legacy_model_prefix:true（旧前缀客户端继续可用）。
+// 2) 老配置 + 开启 → 只下发 realm_fallback_enabled，不再携带已移除的 legacy_model_prefix。
 out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: false, legacy_model_prefix: true } }, true);
 assert.strictEqual(out.gateway.realm_fallback_enabled, true);
-assert.strictEqual(out.gateway.legacy_model_prefix, true, '开启回退必须保留旧前缀兼容窗口');
-// 2b) 无 gateway 节桩（异常形状）+ 开启 → 按老配置语义补 legacy_model_prefix:true。
+assert.strictEqual(out.gateway.legacy_model_prefix, undefined, 'legacy_model_prefix 已移除，不应再下发');
+// 2b) 无 gateway 节桩（异常形状）+ 开启 → 同样只下发回退开关。
 out = run({ listen: '127.0.0.1:7863' }, true);
 assert.strictEqual(out.gateway.realm_fallback_enabled, true);
-assert.strictEqual(out.gateway.legacy_model_prefix, true);
-// 3) 新配置（legacy_model_prefix:false）+ 关闭（改变）→ 两键都按当前生效值落盘。
+assert.strictEqual(out.gateway.legacy_model_prefix, undefined);
+// 3) 已有 gateway 节 + 关闭（改变）→ 只落盘回退开关，不带 legacy_model_prefix。
 out = run({ listen: '127.0.0.1:7863', gateway: { default_realm: 'cn', realm_fallback_enabled: true, legacy_model_prefix: false } }, false);
 assert.strictEqual(out.gateway.realm_fallback_enabled, false, '值变化时关闭要落盘');
-assert.strictEqual(out.gateway.legacy_model_prefix, false, '保留新配置自身的 legacy 语义');
+assert.strictEqual(out.gateway.legacy_model_prefix, undefined, 'legacy_model_prefix 已移除，不应再下发');
 console.log('FALLBACK TOGGLE CONFIG OK');
 `
 	f, err := os.CreateTemp(t.TempDir(), "fallback-toggle-*.cjs")

@@ -1,5 +1,5 @@
 // Package entry 入口与域的纯逻辑：域归一化、入口优先级/冲突判定、
-// 入口密钥注册表与模型名前缀兼容解析。
+// 入口密钥注册表与模型名入口解析。
 //
 // 这里不碰 HTTP、配置文件和账号池，便于单测与多处复用；服务端中间件、
 // 配置校验与面板都只依赖这一份口径，避免漂移。
@@ -33,8 +33,8 @@ var (
 	ErrInvalidRealm = errors.New("invalid_realm")
 	// ErrEntryConflict 同一请求里出现互相矛盾的域来源。
 	ErrEntryConflict = errors.New("entry_conflict")
-	// ErrRealmMismatch 模型旧前缀与入口域冲突且不允许兼容改道。
-	ErrRealmMismatch = errors.New("realm_mismatch")
+	// ErrLegacyModelPrefixRemoved 请求模型名带已移除的旧域前缀（cn: / global: / intl:）。
+	ErrLegacyModelPrefixRemoved = errors.New("legacy_model_prefix_removed")
 )
 
 // CanonicalRealm 归一化域值：大小写不敏感、去空白；intl 归一到 global。
@@ -259,37 +259,6 @@ func (r *Registry) Lookup(key string) (APIKey, bool) {
 	return cloneKey(r.entries[found]), true
 }
 
-// entryPathRoots 允许挂在 /cn、/intl 下的顶层路由段。面板路径不在此列。
-var entryPathRoots = map[string]bool{
-	"v1": true, "messages": true, "mcp": true, "codex": true, "v2": true,
-}
-
-// ParseEntryPath 解析显式路径入口：/cn/... 或 /intl/...。
-// 返回归一化域与剥离前缀后的路径（保留前导 /）。
-func ParseEntryPath(path string) (realm, rest string, ok bool) {
-	if !strings.HasPrefix(path, "/") {
-		return "", "", false
-	}
-	trimmed := strings.TrimPrefix(path, "/")
-	seg, after, cut := strings.Cut(trimmed, "/")
-	if !cut || after == "" {
-		return "", "", false
-	}
-	switch seg {
-	case "cn":
-		realm = RealmCN
-	case "intl":
-		realm = RealmGlobal
-	default:
-		return "", "", false
-	}
-	root, _, _ := strings.Cut(after, "/")
-	if !entryPathRoots[root] {
-		return "", "", false
-	}
-	return realm, "/" + after, true
-}
-
 // ParseExplicitRealm 合并校验 X-Realm 头与 ?realm= 查询参数。
 // 两者都空返回 ""；同时存在且不一致返回 ErrEntryConflict；非法值返回 ErrInvalidRealm。
 func ParseExplicitRealm(header, query string) (string, error) {
@@ -323,7 +292,6 @@ func ParseExplicitRealm(header, query string) (string, error) {
 type Source string
 
 const (
-	SourcePath       Source = "path"
 	SourceKeyBinding Source = "key"
 	SourceExplicit   Source = "explicit"
 	SourceDefault    Source = "default"
@@ -332,7 +300,6 @@ const (
 
 // EntryInput 一次请求的入口解析输入。各域值允许为空。
 type EntryInput struct {
-	PathRealm     string // 显式路径前缀解析出的域
 	KeyRealm      string // 入口密钥绑定域
 	ExplicitRealm string // X-Realm / ?realm=
 	DefaultRealm  string // 网关默认域
@@ -340,16 +307,15 @@ type EntryInput struct {
 
 // EntryResolution 解析结果。
 type EntryResolution struct {
-	Realm     string
-	Source    Source
-	KeyBound  bool
-	PathRealm string
+	Realm    string
+	Source   Source
+	KeyBound bool
 }
 
 // Explicit 报告请求是否显式指定了入口/域（路径 / 密钥绑定 / 显式声明）。
 // 跨域回退与旧前缀跨域兼容只对非显式请求生效。
 func (r EntryResolution) Explicit() bool {
-	return r.Source == SourcePath || r.Source == SourceKeyBinding || r.Source == SourceExplicit
+	return r.Source == SourceKeyBinding || r.Source == SourceExplicit
 }
 
 // ResolveEntry 按权威优先级解析域：路径 → 密钥绑定 → 显式声明 → 默认域 → cn。
@@ -365,47 +331,29 @@ func ResolveEntry(in EntryInput) (EntryResolution, error) {
 		}
 		return r, nil
 	}
-	pathR, err := norm("路径入口", in.PathRealm)
-	if err != nil {
-		return EntryResolution{}, err
-	}
 	keyR, err := norm("密钥绑定域", in.KeyRealm)
 	if err != nil {
 		return EntryResolution{}, err
+	}
+	// 入口密钥绑定域最高优先：绑定后忽略显式声明（含非法值），直接按密钥域。
+	if keyR != "" {
+		return EntryResolution{Realm: keyR, Source: SourceKeyBinding, KeyBound: true}, nil
 	}
 	explicitR, err := norm("显式域", in.ExplicitRealm)
 	if err != nil {
 		return EntryResolution{}, err
 	}
-	if pathR != "" && keyR != "" && pathR != keyR {
-		return EntryResolution{}, fmt.Errorf("%w: 路径入口=%s 与密钥绑定域=%s 冲突", ErrEntryConflict, pathR, keyR)
+	if explicitR != "" {
+		return EntryResolution{Realm: explicitR, Source: SourceExplicit}, nil
 	}
-	if pathR != "" && explicitR != "" && pathR != explicitR {
-		return EntryResolution{}, fmt.Errorf("%w: 路径入口=%s 与显式域=%s 冲突", ErrEntryConflict, pathR, explicitR)
-	}
-	if keyR != "" && explicitR != "" && keyR != explicitR {
-		return EntryResolution{}, fmt.Errorf("%w: 密钥绑定域=%s 与显式域=%s 冲突", ErrEntryConflict, keyR, explicitR)
-	}
-	res := EntryResolution{KeyBound: keyR != "", PathRealm: pathR}
-	switch {
-	case pathR != "":
-		res.Realm, res.Source = pathR, SourcePath
-	case keyR != "":
-		res.Realm, res.Source = keyR, SourceKeyBinding
-	case explicitR != "":
-		res.Realm, res.Source = explicitR, SourceExplicit
-	default:
-		if strings.TrimSpace(in.DefaultRealm) != "" {
-			r, derr := CanonicalRealm(in.DefaultRealm)
-			if derr != nil {
-				return EntryResolution{}, fmt.Errorf("默认域: %w", derr)
-			}
-			res.Realm, res.Source = r, SourceDefault
-		} else {
-			res.Realm, res.Source = RealmCN, SourceFallback
+	if strings.TrimSpace(in.DefaultRealm) != "" {
+		r, derr := CanonicalRealm(in.DefaultRealm)
+		if derr != nil {
+			return EntryResolution{}, fmt.Errorf("默认域: %w", derr)
 		}
+		return EntryResolution{Realm: r, Source: SourceDefault}, nil
 	}
-	return res, nil
+	return EntryResolution{Realm: RealmCN, Source: SourceFallback}, nil
 }
 
 // SplitModelPrefix 剥离旧模型域前缀（cn: / global: / intl:）。
@@ -442,39 +390,19 @@ func ParseModelRef(model string) (realm, bare string) {
 
 // ModelResolution 模型名解析结果。
 type ModelResolution struct {
-	Realm         string
-	Bare          string
-	PrefixRealm   string
-	Legacy        bool // 输入带了旧前缀
-	LegacyReroute bool // 兼容窗口下按旧前缀改道到了另一域
+	Realm string
+	Bare  string
 }
 
-// ResolveModelName 按入口域解析请求模型名。
-//
-//   - 裸名：直接用入口域。
-//   - 旧前缀与入口域一致：剥离前缀，标记 Legacy（调用方可记废弃日志）。
-//   - 旧前缀与入口域不一致：
-//   - allowLegacyCross=true（兼容窗口且请求未显式绑定入口）：按前缀改道；
-//   - 否则返回 ErrRealmMismatch（不静默打到另一域）。
-func ResolveModelName(entryRealm, rawModel string, allowLegacyCross bool) (ModelResolution, error) {
+// ResolveModelName 按入口域解析请求模型名：请求只接受裸名，旧域前缀已彻底移除。
+func ResolveModelName(entryRealm, rawModel string) (ModelResolution, error) {
 	er, err := CanonicalRealm(entryRealm)
 	if err != nil {
 		return ModelResolution{}, fmt.Errorf("入口域: %w", err)
 	}
-	prefix, bare, has := SplitModelPrefix(rawModel)
-	if !has {
-		return ModelResolution{Realm: er, Bare: rawModel}, nil
+	if prefix, _, has := SplitModelPrefix(rawModel); has {
+		return ModelResolution{}, fmt.Errorf("%w: 模型名 %q 带已移除的旧域前缀 %s:；请改用裸模型名并通过绑定域的入口密钥选择国内版/国际版",
+			ErrLegacyModelPrefixRemoved, rawModel, prefix)
 	}
-	pr, err := CanonicalRealm(prefix)
-	if err != nil {
-		return ModelResolution{}, fmt.Errorf("模型前缀: %w", err)
-	}
-	if pr == er {
-		return ModelResolution{Realm: er, Bare: bare, PrefixRealm: pr, Legacy: true}, nil
-	}
-	if allowLegacyCross {
-		return ModelResolution{Realm: pr, Bare: bare, PrefixRealm: pr, Legacy: true, LegacyReroute: true}, nil
-	}
-	return ModelResolution{}, fmt.Errorf("%w: 模型 %q 的旧前缀 %s 与入口域 %s 冲突；请改用对应入口的密钥或切换默认域",
-		ErrRealmMismatch, rawModel, pr, er)
+	return ModelResolution{Realm: er, Bare: rawModel}, nil
 }

@@ -74,8 +74,8 @@ func postEntryChat(h *Handler, path, model, key, headerRealm string) *httptest.R
 	return rec
 }
 
-// TestEntryRealmFromKeyAndPath 入口密钥绑定域与显式路径入口把裸模型打到对应域。
-func TestEntryRealmFromKeyAndPath(t *testing.T) {
+// TestEntryRealmFromKeyAndExplicit 入口密钥绑定域与显式声明把裸模型打到对应域。
+func TestEntryRealmFromKeyAndExplicit(t *testing.T) {
 	f := entryTestFake()
 	h := entryRealmTestHandler(t, f, livecfg.Snapshot{
 		APIKey:  "sk-admin-123456",
@@ -90,22 +90,86 @@ func TestEntryRealmFromKeyAndPath(t *testing.T) {
 		t.Fatalf("global key 应打到 global 且出站裸名，host=%s sent=%s", host, sent)
 	}
 
-	// 管理密钥 + 暴露路径前缀 /intl/...：同样进 global 域，且原路径保留用于日志。
-	rec = postEntryChat(h, "/intl/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "")
+	// 管理密钥 + X-Realm intl：进 global 域。
+	rec = postEntryChat(h, "/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "intl")
 	if rec.Code != 200 {
-		t.Fatalf("intl path status=%d body=%s", rec.Code, rec.Body)
+		t.Fatalf("X-Realm intl status=%d body=%s", rec.Code, rec.Body)
 	}
 	if host, _ := f.last(); host != "gl.example" {
-		t.Fatalf("/intl 路径应打到 global，host=%s", host)
+		t.Fatalf("X-Realm intl 应打到 global，host=%s", host)
 	}
 
-	// /cn/... 路径进 cn 域。
-	rec = postEntryChat(h, "/cn/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "")
+	// 管理密钥 + ?realm=cn：进 cn 域。
+	rec = postEntryChat(h, "/v1/chat/completions?realm=cn", "deepseek-v4.1-flash", "sk-admin-123456", "")
 	if rec.Code != 200 {
-		t.Fatalf("cn path status=%d body=%s", rec.Code, rec.Body)
+		t.Fatalf("?realm=cn status=%d body=%s", rec.Code, rec.Body)
 	}
 	if host, _ := f.last(); host != "cn.example" {
-		t.Fatalf("/cn 路径应打到 cn，host=%s", host)
+		t.Fatalf("?realm=cn 应打到 cn，host=%s", host)
+	}
+}
+
+// TestEntryRemovedPathPrefix 路径前缀入口已移除：有效凭据返回 400 entry_path_removed，
+// 无/错凭据仍 401；不再剥离前缀路由。
+func TestEntryRemovedPathPrefix(t *testing.T) {
+	f := entryTestFake()
+	h := entryRealmTestHandler(t, f, livecfg.Snapshot{
+		APIKey:  "sk-admin-123456",
+		APIKeys: []entry.APIKey{{ID: "g", Key: "sk-global-111111", Realm: entry.RealmGlobal, Enabled: true}},
+	})
+	for _, path := range []string{"/intl/v1/chat/completions", "/cn/v1/chat/completions", "/intl/v1/models", "/cn/mcp"} {
+		rec := postEntryChat(h, path, "deepseek-v4.1-flash", "sk-admin-123456", "")
+		if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+			t.Fatalf("%s 应 400 entry_path_removed，status=%d body=%s", path, rec.Code, rec.Body)
+		}
+		if !strings.Contains(rec.Body.String(), "/v1") || !strings.Contains(rec.Body.String(), "入口密钥") {
+			t.Fatalf("旧路径错误应提示改用绑定域入口密钥访问 /v1: %s", rec.Body)
+		}
+	}
+	// 绑定密钥请求旧路径同样 400 entry_path_removed（不再与路径冲突/改道）。
+	rec := postEntryChat(h, "/cn/v1/chat/completions", "deepseek-v4.1-flash", "sk-global-111111", "")
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("绑定密钥访问旧路径应 400 entry_path_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	// 无/错凭据仍 401。
+	for _, key := range []string{"", "sk-bad-key-000000"} {
+		req := httptest.NewRequest(http.MethodPost, "/cn/v1/chat/completions",
+			strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[]}`))
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("旧路径无/错凭据 key=%q 应 401，got %d body=%s", key, rec.Code, rec.Body)
+		}
+	}
+	// 有效凭据带非法/冲突显式声明时，旧路径仍优先报 entry_path_removed（不先报 invalid_realm/entry_conflict）。
+	rec = postEntryChat(h, "/cn/v1/chat/completions", "deepseek-v4.1-flash", "sk-admin-123456", "moon")
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("旧路径 + 非法 X-Realm 应 400 entry_path_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	reqConflict := httptest.NewRequest(http.MethodPost, "/cn/v1/chat/completions?realm=cn",
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[]}`))
+	reqConflict.Header.Set("Authorization", "Bearer sk-admin-123456")
+	reqConflict.Header.Set("X-Realm", "global")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqConflict)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("旧路径 + 显式冲突应 400 entry_path_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	// Anthropic 形状的旧路径同样 400 entry_path_removed。
+	req := httptest.NewRequest(http.MethodPost, "/intl/v1/messages",
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("x-api-key", "sk-admin-123456")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || anthropicErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("Anthropic 旧路径应 400 entry_path_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	if host, _ := f.last(); host != "" {
+		t.Fatalf("旧路径请求不应打上游，host=%s", host)
 	}
 }
 
@@ -149,23 +213,26 @@ func TestEntryExplicitRealmAndInvalidRealm(t *testing.T) {
 	}
 }
 
-// TestEntryConflictsWithKeyAndPath 路径/密钥/显式声明互相矛盾时返回 400 entry_conflict。
-func TestEntryConflictsWithKeyAndPath(t *testing.T) {
+// TestEntryKeyBindingIgnoresExplicit 入口密钥绑定域最高优先：绑定后忽略 X-Realm /
+// ?realm= 显式声明（含非法值），不产生 entry_conflict。
+func TestEntryKeyBindingIgnoresExplicit(t *testing.T) {
 	f := entryTestFake()
 	h := entryRealmTestHandler(t, f, livecfg.Snapshot{
 		APIKey:  "sk-admin-123456",
 		APIKeys: []entry.APIKey{{ID: "g", Key: "sk-global-111111", Realm: entry.RealmGlobal, Enabled: true}},
 	})
-	rec := postEntryChat(h, "/v1/chat/completions", "deepseek-v4.1-flash", "sk-global-111111", "cn")
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_conflict" {
-		t.Fatalf("global 密钥 + X-Realm cn 应 400 entry_conflict，status=%d body=%s", rec.Code, rec.Body)
-	}
-	rec = postEntryChat(h, "/cn/v1/chat/completions", "deepseek-v4.1-flash", "sk-global-111111", "")
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_conflict" {
-		t.Fatalf("global 密钥 + /cn 路径应 400 entry_conflict，status=%d body=%s", rec.Code, rec.Body)
-	}
-	if host, _ := f.last(); host != "" {
-		t.Fatalf("冲突请求不应打上游，host=%s", host)
+	for _, spec := range []struct{ path, header string }{
+		{"/v1/chat/completions", "cn"},
+		{"/v1/chat/completions", "moon"},
+		{"/v1/chat/completions?realm=cn", ""},
+	} {
+		rec := postEntryChat(h, spec.path, "deepseek-v4.1-flash", "sk-global-111111", spec.header)
+		if rec.Code != 200 {
+			t.Fatalf("绑定 global 密钥 + %s header=%q 应 200（忽略显式声明），status=%d body=%s", spec.path, spec.header, rec.Code, rec.Body)
+		}
+		if host, _ := f.last(); host != "gl.example" {
+			t.Fatalf("应仍按密钥绑定域打到 global，host=%s", host)
+		}
 	}
 }
 
@@ -189,53 +256,62 @@ func TestEntryDefaultRealmAndExplicitOverride(t *testing.T) {
 	}
 }
 
-// TestEntryLegacyModelPrefixCompat 旧前缀兼容开关：新配置拒绝跨域前缀，老配置允许并改道；
-// 显式入口（含密钥绑定）下即使老配置也拒绝跨域前缀。
-func TestEntryLegacyModelPrefixCompat(t *testing.T) {
+// TestEntryLegacyModelPrefixRemoved 旧模型名前缀兼容已彻底移除：任何 cn:/global:/intl:
+// 前缀都 400 legacy_model_prefix_removed，不打上游。
+func TestEntryLegacyModelPrefixRemoved(t *testing.T) {
 	f := entryTestFake()
-	// 新配置（legacy=false）：cn 入口请求 global: 前缀 → 400 realm_mismatch。
-	h := entryRealmTestHandler(t, f, livecfg.Snapshot{APIKey: "sk-admin-123456"})
-	rec := postEntryChat(h, "/v1/chat/completions", "global:deepseek-v4.1-flash", "sk-admin-123456", "")
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "realm_mismatch" {
-		t.Fatalf("新配置跨域前缀应 400 realm_mismatch，status=%d body=%s", rec.Code, rec.Body)
-	}
-	if host, _ := f.last(); host != "" {
-		t.Fatalf("被拒的跨域前缀不应打上游，host=%s", host)
-	}
-	// 同域旧前缀在新配置下仍兼容，且出站剥离前缀。
-	rec = postEntryChat(h, "/v1/chat/completions", "cn:deepseek-v4.1-flash", "sk-admin-123456", "")
-	if rec.Code != 200 {
-		t.Fatalf("同域旧前缀应兼容，status=%d body=%s", rec.Code, rec.Body)
-	}
-	if host, sent := f.last(); host != "cn.example" || sentModel(t, sent) != "deepseek-v4.1-flash" {
-		t.Fatalf("同域旧前缀应剥离并留 cn，host=%s sent=%s", host, sent)
-	}
-
-	// 老配置（legacy=true）：裸入口（默认域）下 global: 前缀按前缀改道到 global 并记 WARN。
-	hLegacy := entryRealmTestHandler(t, f, livecfg.Snapshot{APIKey: "sk-admin-123456", LegacyModelPrefix: true})
-	f.reset()
-	rec = postEntryChat(hLegacy, "/v1/chat/completions", "global:deepseek-v4.1-flash", "sk-admin-123456", "")
-	if rec.Code != 200 {
-		t.Fatalf("老配置跨域前缀应兼容改道，status=%d body=%s", rec.Code, rec.Body)
-	}
-	if host, sent := f.last(); host != "gl.example" || sentModel(t, sent) != "deepseek-v4.1-flash" {
-		t.Fatalf("老配置跨域前缀应改道 global 并剥前缀，host=%s sent=%s", host, sent)
-	}
-	// 同一老配置，显式 X-Realm cn 请求 global: 前缀 → 拒绝（显式入口不允许跨域）。
-	rec = postEntryChat(hLegacy, "/v1/chat/completions", "global:deepseek-v4.1-flash", "sk-admin-123456", "cn")
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "realm_mismatch" {
-		t.Fatalf("显式入口下老配置也应拒绝跨域前缀，status=%d body=%s", rec.Code, rec.Body)
-	}
-
-	// 入口密钥绑定全局 + 老配置：旧前缀 cn: 仍拒绝（密钥绑定属显式入口）。
-	hKey := entryRealmTestHandler(t, f, livecfg.Snapshot{
-		APIKey:            "sk-admin-123456",
-		LegacyModelPrefix: true,
-		APIKeys:           []entry.APIKey{{ID: "g", Key: "sk-global-111111", Realm: entry.RealmGlobal, Enabled: true}},
+	h := entryRealmTestHandler(t, f, livecfg.Snapshot{
+		APIKey: "sk-admin-123456",
+		APIKeys: []entry.APIKey{
+			{ID: "g", Key: "sk-global-111111", Realm: entry.RealmGlobal, Enabled: true},
+			{ID: "r", Key: "sk-restricted-123456", Enabled: true, Models: []string{"glm-5.2"}},
+		},
 	})
-	rec = postEntryChat(hKey, "/v1/chat/completions", "cn:deepseek-v4.1-flash", "sk-global-111111", "")
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "realm_mismatch" {
-		t.Fatalf("密钥绑定域的跨域旧前缀应拒绝，status=%d body=%s", rec.Code, rec.Body)
+	for _, spec := range []struct{ model, key string }{
+		{"cn:deepseek-v4.1-flash", "sk-admin-123456"},
+		{"global:deepseek-v4.1-flash", "sk-admin-123456"},
+		{"intl:deepseek-v4.1-flash", "sk-admin-123456"},
+		{"cn:deepseek-v4.1-flash", "sk-global-111111"},
+	} {
+		rec := postEntryChat(h, "/v1/chat/completions", spec.model, spec.key, "")
+		if rec.Code != 400 || openAIErrorCode(t, rec) != "legacy_model_prefix_removed" {
+			t.Fatalf("旧前缀 %q key=%s 应 400 legacy_model_prefix_removed，status=%d body=%s", spec.model, spec.key, rec.Code, rec.Body)
+		}
+		if !strings.Contains(rec.Body.String(), "裸模型名") {
+			t.Fatalf("错误应提示改用裸模型名: %s", rec.Body)
+		}
+		if host, _ := f.last(); host != "" {
+			t.Fatalf("旧前缀被拒不应打上游，host=%s", host)
+		}
+	}
+	// Anthropic 形状同样映射到 legacy_model_prefix_removed。
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages",
+		strings.NewReader(`{"model":"cn:deepseek-v4.1-flash","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("x-api-key", "sk-admin-123456")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || anthropicErrorCode(t, rec) != "legacy_model_prefix_removed" {
+		t.Fatalf("Anthropic 旧前缀应 400 legacy_model_prefix_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	// 白名单受限密钥 + 旧前缀：先报 legacy_model_prefix_removed（400），不是 key_restricted（403）。
+	req = httptest.NewRequest(http.MethodPost, "/v1/messages",
+		strings.NewReader(`{"model":"cn:not-allowed","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("x-api-key", "sk-restricted-123456")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || anthropicErrorCode(t, rec) != "legacy_model_prefix_removed" {
+		t.Fatalf("受限密钥旧前缀应优先 400 legacy_model_prefix_removed，status=%d body=%s", rec.Code, rec.Body)
+	}
+	// /v2/chat/busy 同样拒绝旧模型前缀（不静默降级为 unknown）。
+	req = httptest.NewRequest(http.MethodPost, "/v2/chat/busy",
+		strings.NewReader(`{"models":["cn:deepseek-v4.1-flash"]}`))
+	req.Header.Set("Authorization", "Bearer sk-admin-123456")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "legacy_model_prefix_removed" {
+		t.Fatalf("/v2/chat/busy 旧前缀应 400 legacy_model_prefix_removed，status=%d body=%s", rec.Code, rec.Body)
 	}
 }
 
@@ -245,15 +321,16 @@ func TestEntryRealmOnMessagesAndResponses(t *testing.T) {
 	h := entryRealmTestHandler(t, f, livecfg.Snapshot{APIKey: "sk-admin-123456"})
 
 	msgBody := `{"model":"deepseek-v4.1-flash","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/intl/v1/messages", strings.NewReader(msgBody))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(msgBody))
 	req.Header.Set("x-api-key", "sk-admin-123456")
+	req.Header.Set("X-Realm", "intl")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
-		t.Fatalf("/intl/v1/messages status=%d body=%s", rec.Code, rec.Body)
+		t.Fatalf("/v1/messages X-Realm intl status=%d body=%s", rec.Code, rec.Body)
 	}
 	if host, _ := f.last(); host != "gl.example" {
-		t.Fatalf("/intl/v1/messages 应打到 global，host=%s", host)
+		t.Fatalf("/v1/messages X-Realm intl 应打到 global，host=%s", host)
 	}
 
 	// Anthropic 口冲突错误形状。
@@ -268,17 +345,18 @@ func TestEntryRealmOnMessagesAndResponses(t *testing.T) {
 		t.Fatalf("/v1/messages 冲突应 Anthropic 400 entry_conflict，status=%d body=%s", rec.Code, rec.Body)
 	}
 
-	// /v1/responses 也认可路径入口。
+	// /v1/responses 也认可显式声明（X-Realm）。
 	respBody := `{"model":"deepseek-v4.1-flash","input":"hi"}`
-	req = httptest.NewRequest(http.MethodPost, "/cn/v1/responses", strings.NewReader(respBody))
+	req = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(respBody))
 	req.Header.Set("Authorization", "Bearer sk-admin-123456")
+	req.Header.Set("X-Realm", "cn")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
-		t.Fatalf("/cn/v1/responses status=%d body=%s", rec.Code, rec.Body)
+		t.Fatalf("/v1/responses X-Realm cn status=%d body=%s", rec.Code, rec.Body)
 	}
 	if host, _ := f.last(); host != "cn.example" {
-		t.Fatalf("/cn/v1/responses 应打到 cn，host=%s", host)
+		t.Fatalf("/v1/responses X-Realm cn 应打到 cn，host=%s", host)
 	}
 }
 
@@ -313,7 +391,7 @@ func TestEntryModelNotInRealmRejected(t *testing.T) {
 	}
 
 	// 反向：global 入口请求仅 cn 有的模型。
-	rec = postEntryChat(h, "/intl/v1/chat/completions", "cn-only", "sk-admin-123456", "")
+	rec = postEntryChat(h, "/v1/chat/completions", "cn-only", "sk-admin-123456", "global")
 	if rec.Code != 400 || openAIErrorCode(t, rec) != "model_not_in_entry" {
 		t.Fatalf("global 入口请求仅 cn 有的模型应 400 model_not_in_entry，status=%d body=%s", rec.Code, rec.Body)
 	}

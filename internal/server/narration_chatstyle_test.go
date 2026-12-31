@@ -13,7 +13,7 @@ import (
 // 这个夹具不是随便挑的：toolOnly 那条救援要求「最后一条消息是工具结果」，
 // narration 只要求「历史里任意一处有工具轮」，两者在真实会话里不是同一批请求。
 // 用 toolLoopBody 测会把 narration 的假阳性记成 toolOnly 的账（实测确实如此）。
-const chatBody = `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+const chatBody = `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 	`"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 	`"messages":[{"role":"user","content":"查 user-store 的批量赋值"},` +
 	`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
@@ -160,7 +160,7 @@ func TestNarrationSkipsUserDeliveryTool(t *testing.T) {
 	rescueTrace = true
 	defer func() { rescueTrace = old }()
 
-	sendToUserChat := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	sendToUserChat := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"SendToUser","parameters":{"type":"object"}}},` +
 		`{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 		`"messages":[{"role":"user","content":"查一下"},` +

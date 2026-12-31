@@ -146,14 +146,14 @@ func TestModelRouteScopedToEntryRealm(t *testing.T) {
 		t.Fatalf("出站 model=%q want m-both", got)
 	}
 
-	// 显式 /intl + global 作用域路由应命中（出站域仍是 global，不改域）。
-	resp := postEntryChat(h, "/intl/v1/chat/completions", "m-both", "sk-admin-123456", "")
+	// 显式 X-Realm intl + global 作用域路由应命中（出站域仍是 global，不改域）。
+	resp := postEntryChat(h, "/v1/chat/completions", "m-both", "sk-admin-123456", "intl")
 	if resp.Code != 200 {
-		t.Fatalf("/intl 路由请求 status=%d body=%s", resp.Code, resp.Body)
+		t.Fatalf("X-Realm intl 路由请求 status=%d body=%s", resp.Code, resp.Body)
 	}
 	host, sent = f.last()
 	if host != "gl.example" {
-		t.Fatalf("/intl 入口应走 global，实际 host=%s", host)
+		t.Fatalf("X-Realm intl 入口应走 global，实际 host=%s", host)
 	}
 	if got := sentModel(t, sent); got != "m-both" {
 		t.Fatalf("出站 model=%q want m-both", got)

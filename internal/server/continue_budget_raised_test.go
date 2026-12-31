@@ -12,7 +12,7 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
-const highClientBody = `{"model":"cn:deepseek-v4.1-flash","max_tokens":2048,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`
+const highClientBody = `{"model":"deepseek-v4.1-flash","max_tokens":2048,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`
 
 // TestBudgetWasRaisedDetection 判定「网关抬过额度」：客户端原始额度低于本轮下限。
 func TestBudgetWasRaisedDetection(t *testing.T) {
@@ -80,7 +80,7 @@ func TestContinueStillBlockedForPureClientLimit(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":8192,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{},
 		io.NopCloser(strings.NewReader(testSeg1Text)), upstream.MinOutputBudget("high"))
 	out, err := io.ReadAll(r)
@@ -105,7 +105,7 @@ func TestContinueWhenClientLimitIsLongAnswer(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":32000,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":32000,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{},
 		io.NopCloser(strings.NewReader(testSeg1Text)), upstream.MinOutputBudget("high"))
 	out, err := io.ReadAll(r)
@@ -137,8 +137,8 @@ func TestContinueLimitedExceptionsGated(t *testing.T) {
 		seg  string
 	}{
 		{"不可关思考的模型 + 额度被抬过", `{"model":"glm-5.2","max_tokens":2048,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`, starvedSeg(8192, 7000)},
-		{"探活级额度", `{"model":"cn:deepseek-v4.1-flash","max_tokens":1,"messages":[{"role":"user","content":"Reply with OK."}]}`, starvedSeg(1, 1)},
-		{"客户端自己关了思考", `{"model":"cn:deepseek-v4.1-flash","max_tokens":2048,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`, starvedSeg(2048, 0)},
+		{"探活级额度", `{"model":"deepseek-v4.1-flash","max_tokens":1,"messages":[{"role":"user","content":"Reply with OK."}]}`, starvedSeg(1, 1)},
+		{"客户端自己关了思考", `{"model":"deepseek-v4.1-flash","max_tokens":2048,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`, starvedSeg(2048, 0)},
 	}
 	for _, c := range cases {
 		seg := c.seg

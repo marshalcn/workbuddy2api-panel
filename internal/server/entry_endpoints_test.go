@@ -148,18 +148,26 @@ func TestEntryMediaAuxEndpoints(t *testing.T) {
 	f := &entryEndpointFake{}
 	h := entryEndpointsHandler(t, f)
 
-	// 音频 speech：/intl 路径 + 裸占位模型。
-	rec := entryEndpointPost(t, h, "/intl/v1/audio/speech",
-		`{"model":"tts-1","input":"hi","response_format":"pcm"}`, "sk-admin-123456", nil)
+	// 音频 speech：X-Realm intl + 裸占位模型。
+	rec := entryEndpointPost(t, h, "/v1/audio/speech",
+		`{"model":"tts-1","input":"hi","response_format":"pcm"}`, "sk-admin-123456", map[string]string{"X-Realm": "intl"})
 	if rec.Code != 200 || f.lastHost() != "gl.example" {
-		t.Fatalf("audio /intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
+		t.Fatalf("audio X-Realm intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
 	}
-	// 绑定 global 密钥 + 冲突请求体 realm=cn → 400 entry_conflict。
+	// 绑定 global 密钥忽略请求体 realm=cn（密钥绑定域优先）。
 	f.reset()
 	rec = entryEndpointPost(t, h, "/v1/audio/speech",
 		`{"model":"tts-1","input":"hi","realm":"cn"}`, "sk-global-111111", nil)
+	if rec.Code != 200 || f.lastHost() != "gl.example" {
+		t.Fatalf("绑定 global 密钥应忽略请求体 realm=cn: status=%d host=%s body=%s",
+			rec.Code, f.lastHost(), rec.Body)
+	}
+	// 未绑定密钥的显式声明与请求体 realm 冲突仍 400 entry_conflict 且零上游。
+	f.reset()
+	rec = entryEndpointPost(t, h, "/v1/audio/speech?realm=cn",
+		`{"model":"tts-1","input":"hi","realm":"global"}`, "sk-admin-123456", nil)
 	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_conflict" || f.calls() != 0 {
-		t.Fatalf("audio realm 冲突应 400 entry_conflict 且零上游: status=%d calls=%d body=%s",
+		t.Fatalf("未绑定密钥 realm 冲突应 400 entry_conflict 且零上游: status=%d calls=%d body=%s",
 			rec.Code, f.calls(), rec.Body)
 	}
 
@@ -185,12 +193,12 @@ func TestEntryMediaAuxEndpoints(t *testing.T) {
 			rec.Code, f.lastHost(), rec.Body)
 	}
 
-	// 嵌入：/intl 路径 + 裸模型出站，以及 body realm 覆盖默认域。
+	// 嵌入：X-Realm intl + 裸模型出站，以及 body realm 覆盖默认域。
 	f.reset()
-	rec = entryEndpointPost(t, h, "/intl/v1/embeddings",
-		`{"model":"bge-m3","input":"hi"}`, "sk-admin-123456", nil)
+	rec = entryEndpointPost(t, h, "/v1/embeddings",
+		`{"model":"bge-m3","input":"hi"}`, "sk-admin-123456", map[string]string{"X-Realm": "intl"})
 	if rec.Code != 200 || f.lastHost() != "gl.example" {
-		t.Fatalf("embeddings /intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
+		t.Fatalf("embeddings X-Realm intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
 	}
 	var sentEmbed struct {
 		Model string `json:"model"`
@@ -201,37 +209,49 @@ func TestEntryMediaAuxEndpoints(t *testing.T) {
 	}
 	f.reset()
 	rec = entryEndpointPost(t, h, "/v1/embeddings",
-		`{"model":"intl:bge-m3","realm":"global","input":"hi"}`, "sk-admin-123456", nil)
+		`{"model":"bge-m3","realm":"global","input":"hi"}`, "sk-admin-123456", nil)
 	if rec.Code != 200 || f.lastHost() != "gl.example" {
-		t.Fatalf("embeddings 旧前缀 intl + body realm global status=%d host=%s body=%s",
+		t.Fatalf("embeddings body realm global status=%d host=%s body=%s",
 			rec.Code, f.lastHost(), rec.Body)
 	}
 	f.reset()
 	rec = entryEndpointPost(t, h, "/v1/embeddings",
-		`{"model":"bge-m3","realm":"cn","input":"hi"}`, "sk-global-111111", nil)
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_conflict" || f.calls() != 0 {
-		t.Fatalf("embeddings realm 冲突应 400 entry_conflict 且零上游: status=%d calls=%d body=%s",
+		`{"model":"intl:bge-m3","input":"hi"}`, "sk-admin-123456", nil)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "legacy_model_prefix_removed" || f.calls() != 0 {
+		t.Fatalf("embeddings 旧模型前缀应 400 legacy_model_prefix_removed 且零上游: status=%d calls=%d body=%s",
 			rec.Code, f.calls(), rec.Body)
 	}
-
-	// 检索与抓取：/intl 别名路径走 global；旧前缀 global 兼容；冲突拒绝。
 	f.reset()
-	rec = entryEndpointPost(t, h, "/intl/v1/tools/search",
-		`{"query":"hello","model":"bge-m3"}`, "sk-admin-123456", nil)
+	rec = entryEndpointPost(t, h, "/v1/embeddings",
+		`{"model":"bge-m3","realm":"cn","input":"hi"}`, "sk-global-111111", nil)
 	if rec.Code != 200 || f.lastHost() != "gl.example" {
-		t.Fatalf("tools/search /intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
+		t.Fatalf("绑定 global 密钥应忽略 body realm=cn: status=%d host=%s body=%s",
+			rec.Code, f.lastHost(), rec.Body)
+	}
+
+	// 检索与抓取：X-Realm intl 走 global；旧模型前缀已移除；旧路径已移除。
+	f.reset()
+	rec = entryEndpointPost(t, h, "/v1/tools/search",
+		`{"query":"hello","model":"bge-m3"}`, "sk-admin-123456", map[string]string{"X-Realm": "intl"})
+	if rec.Code != 200 || f.lastHost() != "gl.example" {
+		t.Fatalf("tools/search X-Realm intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
 	}
 	f.reset()
 	rec = entryEndpointPost(t, h, "/v1/search",
 		`{"query":"hello","model":"global:any"}`, "sk-admin-123456", nil)
-	if rec.Code != 400 || openAIErrorCode(t, rec) != "realm_mismatch" {
-		t.Fatalf("search 默认 cn 入口 + 跨域旧前缀应 400 realm_mismatch: status=%d body=%s", rec.Code, rec.Body)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "legacy_model_prefix_removed" {
+		t.Fatalf("search 旧模型前缀应 400 legacy_model_prefix_removed: status=%d body=%s", rec.Code, rec.Body)
 	}
 	f.reset()
+	rec = entryEndpointPost(t, h, "/v1/fetch",
+		`{"url":"https://example.com/a"}`, "sk-admin-123456", map[string]string{"X-Realm": "intl"})
+	if rec.Code != 200 || f.lastHost() != "gl.example" {
+		t.Fatalf("fetch X-Realm intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
+	}
 	rec = entryEndpointPost(t, h, "/intl/v1/fetch",
 		`{"url":"https://example.com/a"}`, "sk-admin-123456", nil)
-	if rec.Code != 200 || f.lastHost() != "gl.example" {
-		t.Fatalf("fetch /intl status=%d host=%s body=%s", rec.Code, f.lastHost(), rec.Body)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("fetch 旧路径应 400 entry_path_removed: status=%d body=%s", rec.Code, rec.Body)
 	}
 	f.reset()
 	rec = entryEndpointPost(t, h, "/v1/fetch",
@@ -260,17 +280,24 @@ func TestEntryFetchNoCrossDomainFallbackForExplicitEntry(t *testing.T) {
 		t.Fatalf("cn 绑定密钥不应跨域: status=%d calls=%d host=%s body=%s",
 			rec.Code, f.calls(), f.lastHost(), rec.Body)
 	}
-	// /cn 路径 + 管理密钥：显式入口，不跨域。
+	// 显式 X-Realm cn + 管理密钥：显式入口，不跨域。
+	f.reset()
+	rec = entryEndpointPost(t, h, "/v1/fetch", `{"url":"https://googlesource.com/x"}`, "sk-admin-123456", map[string]string{"X-Realm": "cn"})
+	if rec.Code != http.StatusForbidden || f.calls() != 1 || f.lastHost() != "cn.example" {
+		t.Fatalf("X-Realm cn fetch 不应跨域: status=%d calls=%d host=%s body=%s",
+			rec.Code, f.calls(), f.lastHost(), rec.Body)
+	}
+	// 旧路径前缀已移除：直接 400 entry_path_removed，不打上游。
 	f.reset()
 	rec = entryEndpointPost(t, h, "/cn/v1/fetch", `{"url":"https://googlesource.com/x"}`, "sk-admin-123456", nil)
-	if rec.Code != http.StatusForbidden || f.calls() != 1 || f.lastHost() != "cn.example" {
-		t.Fatalf("/cn 路径 fetch 不应跨域: status=%d calls=%d host=%s body=%s",
-			rec.Code, f.calls(), f.lastHost(), rec.Body)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" || f.calls() != 0 {
+		t.Fatalf("/cn 旧路径 fetch 应 400 entry_path_removed 且零上游: status=%d calls=%d body=%s",
+			rec.Code, f.calls(), rec.Body)
 	}
 }
 
-// TestEntryAliasPathsAndMCPPrefix 无 /v1 的别名端点也支持 /cn、/intl 前缀；
-// MCP 工具目录按入口域过滤并输出裸名。
+// TestEntryAliasPathsAndMCPPrefix 无 /v1 的别名端点按显式声明/密钥域工作；旧路径前缀
+// 已移除；MCP 工具目录按入口域过滤并输出裸名。
 func TestEntryAliasPathsAndMCPPrefix(t *testing.T) {
 	resetDynamicModelsCache()
 	f := entryTestFake()
@@ -279,31 +306,43 @@ func TestEntryAliasPathsAndMCPPrefix(t *testing.T) {
 		APIKeys: []entry.APIKey{{ID: "gl", Key: "sk-global-111111", Realm: entry.RealmGlobal, Enabled: true}},
 	})
 	msgBody := `{"model":"deepseek-v4.1-flash","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/intl/messages", strings.NewReader(msgBody))
+	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(msgBody))
 	req.Header.Set("x-api-key", "sk-admin-123456")
+	req.Header.Set("X-Realm", "intl")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if host, _ := f.last(); rec.Code != 200 || host != "gl.example" {
-		t.Fatalf("/intl/messages status=%d host=%s body=%s", rec.Code, host, rec.Body)
+		t.Fatalf("/messages X-Realm intl status=%d host=%s body=%s", rec.Code, host, rec.Body)
 	}
-	for _, path := range []string{"/cn/messages/count_tokens", "/intl/messages/count_tokens"} {
-		rec = entryEndpointPost(t, h, path, `{"model":"x","messages":[{"role":"user","content":"hi"}]}`,
-			"sk-admin-123456", map[string]string{"anthropic-version": "2023-06-01"})
+	// 旧路径前缀 /intl/messages 已移除：Anthropic 形状 400 entry_path_removed。
+	req = httptest.NewRequest(http.MethodPost, "/intl/messages", strings.NewReader(msgBody))
+	req.Header.Set("x-api-key", "sk-admin-123456")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 || anthropicErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("/intl/messages 旧路径应 400 entry_path_removed: status=%d body=%s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct{ header, wantHost string }{{"cn", "cn.example"}, {"intl", "gl.example"}} {
+		rec = entryEndpointPost(t, h, "/messages/count_tokens",
+			`{"model":"x","messages":[{"role":"user","content":"hi"}]}`,
+			"sk-admin-123456", map[string]string{"anthropic-version": "2023-06-01", "X-Realm": tc.header})
 		if rec.Code != 200 {
-			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body)
+			t.Fatalf("/messages/count_tokens X-Realm %s status=%d body=%s", tc.header, rec.Code, rec.Body)
 		}
 	}
-	// /cn/mcp 归一化后可完成 initialize。
+	// 旧路径 /cn/mcp 已移除；正常 /mcp + X-Realm cn 可完成 initialize。
 	rec = entryEndpointPost(t, h, "/cn/mcp",
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 		"sk-admin-123456", nil)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"serverInfo"`) {
-		t.Fatalf("/cn/mcp initialize status=%d body=%s", rec.Code, rec.Body)
+	if rec.Code != 400 || openAIErrorCode(t, rec) != "entry_path_removed" {
+		t.Fatalf("/cn/mcp 旧路径应 400 entry_path_removed: status=%d body=%s", rec.Code, rec.Body)
 	}
-	// 未知/非入口前缀不得被吞：/cn/status 应 404，/status 正常。
-	rec = entryEndpointPost(t, h, "/cn/status", ``, "sk-admin-123456", nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("/cn/status 不应被入口前缀捕获，status=%d body=%s", rec.Code, rec.Body)
+	rec = entryEndpointPost(t, h, "/mcp",
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+		"sk-admin-123456", map[string]string{"X-Realm": "cn"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"serverInfo"`) {
+		t.Fatalf("/mcp X-Realm cn initialize status=%d body=%s", rec.Code, rec.Body)
 	}
 
 	// MCP 工具目录：两域各有生成模型时，按入口域过滤并输出裸名。
@@ -316,13 +355,13 @@ func TestEntryAliasPathsAndMCPPrefix(t *testing.T) {
 		t.Fatal("global 目录预热失败")
 	}
 	for _, tc := range []struct {
-		path, realm, want string
-	}{{"/cn/mcp", "cn", "cn-video"}, {"/intl/mcp", "global", "gl-video"}} {
-		rec = entryEndpointPost(t, h2, tc.path,
+		realmHeader, realm, want string
+	}{{"cn", "cn", "cn-video"}, {"global", "global", "gl-video"}} {
+		rec = entryEndpointPost(t, h2, "/mcp",
 			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_generation_models","arguments":{"kind":"video"}}}`,
-			"sk-admin-123456", nil)
+			"sk-admin-123456", map[string]string{"X-Realm": tc.realmHeader})
 		if rec.Code != 200 {
-			t.Fatalf("%s mcp status=%d body=%s", tc.path, rec.Code, rec.Body)
+			t.Fatalf("/mcp X-Realm %s status=%d body=%s", tc.realmHeader, rec.Code, rec.Body)
 		}
 		var out map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
@@ -330,14 +369,14 @@ func TestEntryAliasPathsAndMCPPrefix(t *testing.T) {
 		sc, _ := result["structuredContent"].(map[string]any)
 		models, _ := sc["models"].([]any)
 		if sc["realm"] != tc.realm {
-			t.Fatalf("%s realm=%v want=%s", tc.path, sc["realm"], tc.realm)
+			t.Fatalf("/mcp X-Realm %s realm=%v want=%s", tc.realmHeader, sc["realm"], tc.realm)
 		}
 		if len(models) != 1 {
-			t.Fatalf("%s 应只列本域一个视频模型: %v", tc.path, models)
+			t.Fatalf("/mcp X-Realm %s 应只列本域一个视频模型: %v", tc.realmHeader, models)
 		}
 		m, _ := models[0].(map[string]any)
 		if m["id"] != tc.want || strings.Contains(m["id"].(string), ":") {
-			t.Fatalf("%s 应输出裸名 %s: %v", tc.path, tc.want, m)
+			t.Fatalf("/mcp X-Realm %s 应输出裸名 %s: %v", tc.realmHeader, tc.want, m)
 		}
 	}
 }
@@ -417,13 +456,20 @@ func TestProtectedRoutesRequireGatewayAuth(t *testing.T) {
 			}
 		}
 	}
-	// /cn 与 /intl 前缀只覆盖入口路由，不得捕获 /status、/metrics、/healthz。
+	// 旧路径前缀 /cn、/intl 已移除：无凭据 401；有效管理密钥 400 entry_path_removed。
 	for _, path := range []string{"/cn/status", "/intl/status", "/cn/metrics", "/intl/metrics", "/cn/healthz", "/intl/healthz"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("非入口路径 %s 不应被前缀捕获，status=%d body=%s", path, rec.Code, rec.Body)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("旧路径 %s 无凭据应 401，status=%d body=%s", path, rec.Code, rec.Body)
+		}
+		req = httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer sk-admin-123456")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || openAIErrorCode(t, rec) != "entry_path_removed" {
+			t.Fatalf("旧路径 %s 有效凭据应 400 entry_path_removed，status=%d body=%s", path, rec.Code, rec.Body)
 		}
 	}
 	// 管理任务端点：无密钥或入口密钥都 401，管理密钥放行到业务层（缺 runner → 503）。

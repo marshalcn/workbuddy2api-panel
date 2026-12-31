@@ -65,7 +65,7 @@ func (u *upstreamClientForBench) client() *upstream.Client {
 
 func benchChatBody(target int, withTools bool) []byte {
 	obj := map[string]any{
-		"model":           "cn:glm-5.2",
+		"model":           "glm-5.2",
 		"stream":          true,
 		"conversation_id": "bench-conv",
 		"messages": []any{

@@ -1523,7 +1523,7 @@ func TestChatModelForbiddenByAccountTypeReturns400(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:gpt-5.6-sol","messages":[]}`))
+		strings.NewReader(`{"model":"gpt-5.6-sol","messages":[]}`))
 	req.Header.Set("X-Realm", "global")
 	h.ServeHTTP(rec, req)
 
@@ -1570,7 +1570,7 @@ func TestChatModelBusyEverywhereReturns503Retryable(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","messages":[]}`))
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[]}`))
 	req.Header.Set("X-Realm", "global")
 	h.ServeHTTP(rec, req)
 
@@ -2948,49 +2948,52 @@ func TestChatUserIDClientGetsPerConversationCacheSlot(t *testing.T) {
 	}
 }
 
-// TestChatStripsRealmPrefixBeforeUpstream 钉住 model 前缀剥离发生在出站准备阶段：
-// 客户端发 cn: 前缀，上游必须只看到裸名；prompt_cache_key 仍正常注入。
-// （global: 的剥离在 upstream.SplitRealmPrefix 单测覆盖；本池只有 cn 账号。）
+// TestChatStripsRealmPrefixBeforeUpstream 旧模型名前缀已移除：客户端只发裸名；
+// 上游必须看到裸名且 prompt_cache_key 正常注入；带旧前缀的请求 400 且不打上游。
 func TestChatStripsRealmPrefixBeforeUpstream(t *testing.T) {
-	for _, model := range []string{"cn:glm-5.2", "glm-5.2"} {
-		t.Run(model, func(t *testing.T) {
-			var got []byte
-			up := &upstream.Client{
-				HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-					got, _ = io.ReadAll(r.Body)
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-						Body:       io.NopCloser(strings.NewReader(sseOK)),
-					}, nil
-				})},
-				ChatBaseCN:    "https://fake.example",
-				BillingBaseCN: "https://fake.example",
-			}
-			p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999})
-			h := NewHandler(Config{Pool: p, Upstream: up, PromptMode: "passthrough"})
-			rec := httptest.NewRecorder()
-			body := `{"model":"` + model + `","stream":true,"messages":[{"role":"user","content":"hi"}]}`
-			h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-			}
-			var obj map[string]any
-			if err := json.Unmarshal(got, &obj); err != nil {
-				t.Fatalf("upstream body unmarshal: %v (%s)", err, got)
-			}
-			if obj["model"] != "glm-5.2" {
-				t.Fatalf("upstream model = %v, want glm-5.2 (body=%s)", obj["model"], got)
-			}
-			if key, _ := obj["prompt_cache_key"].(string); key == "" {
-				t.Fatalf("prompt_cache_key missing from upstream body: %s", got)
-			}
-		})
+	var got []byte
+	up := &upstream.Client{
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			got, _ = io.ReadAll(r.Body)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sseOK)),
+			}, nil
+		})},
+		ChatBaseCN:    "https://fake.example",
+		BillingBaseCN: "https://fake.example",
+	}
+	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999})
+	h := NewHandler(Config{Pool: p, Upstream: up, PromptMode: "passthrough"})
+	rec := httptest.NewRecorder()
+	body := `{"model":"glm-5.2","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(got, &obj); err != nil {
+		t.Fatalf("upstream body unmarshal: %v (%s)", err, got)
+	}
+	if obj["model"] != "glm-5.2" {
+		t.Fatalf("upstream model = %v, want glm-5.2 (body=%s)", obj["model"], got)
+	}
+	if key, _ := obj["prompt_cache_key"].(string); key == "" {
+		t.Fatalf("prompt_cache_key missing from upstream body: %s", got)
+	}
+	// 旧前缀请求在选号/出站前直接 400。
+	rec = httptest.NewRecorder()
+	body = `{"model":"cn:glm-5.2","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "legacy_model_prefix_removed") {
+		t.Fatalf("旧前缀应 400 legacy_model_prefix_removed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
 // TestChatHiddenModelRejected models.hidden 黑名单：点名调用直接 400 拒绝，
-// 不打上游、不占选号；未隐藏的模型照常放行。
+// 不打上游、不占选号；未隐藏的模型照常放行。作用域语法（cn:/global:）仅用于配置，
+// 客户端模型名只收裸名、域由入口声明/密钥决定。
 func TestChatHiddenModelRejected(t *testing.T) {
 	var calls int
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
@@ -3000,39 +3003,39 @@ func TestChatHiddenModelRejected(t *testing.T) {
 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
 	h := NewHandler(Config{Pool: p, Upstream: up, ModelsHidden: []string{"glm-5.2", "global:secret-model"}})
 
-	post := func(model string) *httptest.ResponseRecorder {
+	post := func(model, realm string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		body := []byte(`{"model":"` + model + `","messages":[]}`)
 		req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewReader(body))
-		if strings.HasPrefix(model, "global:") {
-			req.Header.Set("X-Realm", "global")
+		if realm != "" {
+			req.Header.Set("X-Realm", realm)
 		}
 		h.ServeHTTP(rec, req)
 		return rec
 	}
 
-	// 裸名隐藏 → 裸名 / cn: / global: 三种写法都拒绝
-	for _, model := range []string{"glm-5.2", "cn:glm-5.2", "global:glm-5.2"} {
-		rec := post(model)
+	// 裸名隐藏 → 两域都拒绝。
+	for _, realm := range []string{"cn", "global"} {
+		rec := post("glm-5.2", realm)
 		if rec.Code != http.StatusBadRequest {
-			t.Errorf("model %q: code=%d, want 400", model, rec.Code)
+			t.Errorf("realm %q: code=%d, want 400", realm, rec.Code)
 		}
 		if !strings.Contains(rec.Body.String(), "model_unavailable") {
-			t.Errorf("model %q: body=%s, want model_unavailable", model, rec.Body.String())
+			t.Errorf("realm %q: body=%s, want model_unavailable", realm, rec.Body.String())
 		}
 	}
-	// 前缀精确隐藏：只藏 global 域
-	if rec := post("global:secret-model"); rec.Code != http.StatusBadRequest {
-		t.Errorf("global:secret-model: code=%d, want 400", rec.Code)
+	// 域精确隐藏：只在 global 域拒绝。
+	if rec := post("secret-model", "global"); rec.Code != http.StatusBadRequest {
+		t.Errorf("global secret-model: code=%d, want 400", rec.Code)
 	}
 	if calls != 0 {
 		t.Errorf("hidden models must not reach upstream: calls=%d", calls)
 	}
 
-	// cn:secret-model 不在黑名单 → 放行并打到上游
-	rec := post("cn:secret-model")
+	// cn 域 secret-model 不在黑名单 → 放行并打到上游
+	rec := post("secret-model", "cn")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("cn:secret-model: code=%d body=%s, want 200", rec.Code, rec.Body.String())
+		t.Fatalf("cn secret-model: code=%d body=%s, want 200", rec.Code, rec.Body.String())
 	}
 	if calls != 1 {
 		t.Errorf("allowed model: upstream calls=%d, want 1", calls)

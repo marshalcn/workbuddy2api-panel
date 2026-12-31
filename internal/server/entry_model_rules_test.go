@@ -33,15 +33,15 @@ func TestEntryAliasScopedToEntryRealm(t *testing.T) {
 		t.Fatalf("cn 入口不应命中 global 别名: host=%s model=%s", host, sentModel(t, sent))
 	}
 
-	// /intl 入口（global）：同域别名生效，目标裸名出站，仍走 global。
+	// X-Realm intl 入口（global）：同域别名生效，目标裸名出站，仍走 global。
 	f.reset()
-	resp := postEntryChat(h, "/intl/v1/chat/completions", "gl-alias", "", "")
+	resp := postEntryChat(h, "/v1/chat/completions", "gl-alias", "", "intl")
 	if resp.Code != 200 {
-		t.Fatalf("/intl alias status=%d body=%s", resp.Code, resp.Body)
+		t.Fatalf("X-Realm intl alias status=%d body=%s", resp.Code, resp.Body)
 	}
 	host, sent = f.last()
 	if host != "gl.example" || sentModel(t, sent) != "gl-target" {
-		t.Fatalf("/intl 同域别名应改名为 gl-target 且留 global: host=%s model=%s", host, sentModel(t, sent))
+		t.Fatalf("X-Realm intl 同域别名应改名为 gl-target 且留 global: host=%s model=%s", host, sentModel(t, sent))
 	}
 
 	// 老跨域别名（cn:cn-alias=global:leak）在 cn 入口被忽略：不改名、不改域。
@@ -57,7 +57,7 @@ func TestEntryAliasScopedToEntryRealm(t *testing.T) {
 
 	// 共享裸名别名目标为裸名：在两域都生效，并分别留在当前域。
 	f.reset()
-	resp = postEntryChat(h, "/intl/v1/chat/completions", "shared-alias", "", "")
+	resp = postEntryChat(h, "/v1/chat/completions", "shared-alias", "", "intl")
 	if resp.Code != 200 {
 		t.Fatalf("global shared alias status=%d body=%s", resp.Code, resp.Body)
 	}

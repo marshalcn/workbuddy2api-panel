@@ -21,7 +21,7 @@ import (
 // 而不是只看内存里的 Resolve——后者在账号都被租用时本来就可能为空，测不出差异
 // （第一版就这么漏掉了变异）。
 func TestRequestLevelErrorKeepsSessionBinding(t *testing.T) {
-	const body = `{"model":"cn:deepseek-v4.1-flash","conversation_id":"conv-keep",` +
+	const body = `{"model":"deepseek-v4.1-flash","conversation_id":"conv-keep",` +
 		`"messages":[{"role":"user","content":"hi"}]}`
 	key := session.ExtractKey([]byte(body))
 	if key == "" {

@@ -75,7 +75,7 @@ func TestVideoOpenAIPathAcceptsSpecBody(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/videos", strings.NewReader(
-		`{"model":"cn:minimax-video-h3","prompt":"一只猫","seconds":"4","size":"1280x720",`+
+		`{"model":"minimax-video-h3","prompt":"一只猫","seconds":"4","size":"1280x720",`+
 			`"input_reference":{"image_url":"https://img.example/a.png"},"wait":true}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)

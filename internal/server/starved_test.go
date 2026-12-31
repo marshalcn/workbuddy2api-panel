@@ -56,7 +56,7 @@ func TestStarvedRetryBodyDisablesThinking(t *testing.T) {
 func TestStarvedRetryBodyInjectsSwitchForDeepSeek(t *testing.T) {
 	for _, body := range []string{
 		`{"model":"deepseek-v4.1-flash","max_tokens":200,"messages":[{"role":"user","content":"hi"}]}`,
-		`{"model":"cn:deepseek-v4.1-flash","max_tokens":200,"messages":[]}`,
+		`{"model":"deepseek-v4.1-flash","max_tokens":200,"messages":[]}`,
 	} {
 		out, ok := starvedRetryBody([]byte(body))
 		if !ok {

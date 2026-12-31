@@ -58,7 +58,7 @@ func postB64Image(ctx context.Context, t *testing.T, url string) map[string]any 
 	h := NewHandler(Config{Pool: imagePool(), Upstream: f.client()})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)).WithContext(ctx))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)).WithContext(ctx))
 	var obj struct {
 		Data []map[string]any `json:"data"`
 	}

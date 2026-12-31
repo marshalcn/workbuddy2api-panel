@@ -206,22 +206,20 @@ func TestModelsAllowedRejectsChatBeforeUpstream(t *testing.T) {
 		Upstream:      up,
 		ModelsAllowed: []string{"glm-5.2"},
 	})
-	for _, model := range []string{"kimi-k3-1", "cn:kimi-k3-1", "global:kimi-k3-1"} {
+	for _, realm := range []string{"cn", "global"} {
 		req := httptest.NewRequest("POST", "/v1/chat/completions",
-			strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`))
-		if strings.HasPrefix(model, "global:") {
-			req.Header.Set("X-Realm", "global")
-		}
+			strings.NewReader(`{"model":"kimi-k3-1","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("X-Realm", realm)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != 400 {
-			t.Errorf("model %q: code=%d, want 400（body=%s）", model, rec.Code, rec.Body)
+			t.Errorf("realm %q: code=%d, want 400（body=%s）", realm, rec.Code, rec.Body)
 		}
 		if !strings.Contains(rec.Body.String(), "model_unavailable") {
-			t.Errorf("model %q: 应报 code=model_unavailable：%s", model, rec.Body)
+			t.Errorf("realm %q: 应报 code=model_unavailable：%s", realm, rec.Body)
 		}
 		if !strings.Contains(rec.Body.String(), "allowlist") {
-			t.Errorf("model %q: 文案应说明白名单拒绝：%s", model, rec.Body)
+			t.Errorf("realm %q: 文案应说明白名单拒绝：%s", realm, rec.Body)
 		}
 	}
 	if calls != 0 {
@@ -258,7 +256,7 @@ func TestModelsAllowedRejectsImages(t *testing.T) {
 		Upstream:      fake.client(),
 		ModelsAllowed: []string{"glm-5.2"},
 	})
-	rec := postImages(h, `{"model":"cn:hunyuan-image-alpha","prompt":"一只猫"}`)
+	rec := postImages(h, `{"model":"hunyuan-image-alpha","prompt":"一只猫"}`)
 	if rec.Code != 400 {
 		t.Fatalf("code=%d body=%s（want 400）", rec.Code, rec.Body)
 	}
@@ -491,29 +489,26 @@ func TestCapacityHonorsAllowlist(t *testing.T) {
 	)
 	h := NewHandler(Config{Pool: p, APIKey: "secret", ModelsAllowed: []string{"glm-5.2"}})
 	for _, tc := range []struct {
-		model string
-		want  int
+		model, realm string
+		want         int
 	}{
-		{"cn:glm-5.2", 1},       // 白名单内（cn 域容量为正控：证明归零来自白名单而非无号）
-		{"global:glm-5.2", 1},   // 裸名条目两域放行，global 域有 global-account
-		{"glm-5.2", 1},          // 裸名解析到 cn 域，同判据
-		{"cn:kimi-k3-1", 0},     // 不在白名单 → 容量归零（信息面不成为绕过口）
-		{"global:kimi-k3-1", 0}, // 同上，global 域
+		{"glm-5.2", "cn", 1},     // 白名单内（cn 域容量为正控：证明归零来自白名单而非无号）
+		{"glm-5.2", "global", 1}, // 裸名条目两域放行，global 域有 global-account
+		{"kimi-k3-1", "cn", 0},   // 不在白名单 → 容量归零（信息面不成为绕过口）
+		{"kimi-k3-1", "global", 0},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/capacity?model="+tc.model, nil)
 		req.Header.Set("Authorization", "Bearer secret")
-		if strings.HasPrefix(tc.model, "global:") {
-			req.Header.Set("X-Realm", "global")
-		}
+		req.Header.Set("X-Realm", tc.realm)
 		h.ServeHTTP(rec, req)
 		var got map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
 		if rec.Code != 200 || got["model_available_accounts"] != float64(tc.want) {
-			t.Fatalf("model=%s status=%d body=%s want model_available_accounts=%d",
-				tc.model, rec.Code, rec.Body, tc.want)
+			t.Fatalf("model=%s realm=%s status=%d body=%s want model_available_accounts=%d",
+				tc.model, tc.realm, rec.Code, rec.Body, tc.want)
 		}
 	}
 }

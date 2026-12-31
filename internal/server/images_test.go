@@ -61,18 +61,18 @@ func TestImagesGenerations(t *testing.T) {
 	f := &imageFake{status: 200, body: imageOK}
 	h := NewHandler(Config{Pool: imagePool(), Upstream: f.client()})
 
-	post := func(body string) *httptest.ResponseRecorder {
+	post := func(body, realm string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", "/v1/images/generations", strings.NewReader(body))
-		if strings.Contains(body, `"global:`) {
-			req.Header.Set("X-Realm", "global")
+		if realm != "" {
+			req.Header.Set("X-Realm", realm)
 		}
 		h.ServeHTTP(rec, req)
 		return rec
 	}
 
-	// ① 国内：cn: 前缀剥掉进上游，回程 data 原样（含 usage/credit）
-	rec := post(`{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","n":1,"size":"1024x1024"}`)
+	// ① 国内：裸名进上游，回程 data 原样（含 usage/credit）
+	rec := post(`{"model":"hunyuan-image-alpha","prompt":"一只猫","n":1,"size":"1024x1024"}`, "")
 	if rec.Code != 200 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -99,9 +99,9 @@ func TestImagesGenerations(t *testing.T) {
 		t.Fatalf("回程应保留上游 usage/credit：%v", got["usage"])
 	}
 
-	// ② 国际：global: 前缀 → 走 global base（混元在国际版无路由，必须能落到对的池）
+	// ② 国际：X-Realm global → 走 global base（混元在国际版无路由，必须能落到对的池）
 	f.paths, f.hosts, f.bodies = nil, nil, nil
-	if rec := post(`{"model":"global:gpt-image-2.5-sunburst","prompt":"a cat"}`); rec.Code != 200 {
+	if rec := post(`{"model":"gpt-image-2.5-sunburst","prompt":"a cat"}`, "global"); rec.Code != 200 {
 		t.Fatalf("global 出图 code=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if f.hosts[0] != "global.example" {
@@ -110,18 +110,18 @@ func TestImagesGenerations(t *testing.T) {
 
 	// ③ 上游信封错误（国际版拿混元调 = 实测 14401）：状态码与原文都透出
 	f.status, f.body = 400, `{"code":14401,"msg":"Create image failed with error: Image model [hunyuan-image-alpha] route config not found"}`
-	rec = post(`{"model":"global:hunyuan-image-alpha","prompt":"a cat"}`)
+	rec = post(`{"model":"hunyuan-image-alpha","prompt":"a cat"}`, "global")
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "14401") {
 		t.Fatalf("上游错误应透出其状态码与原文：code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// ④ 缺 prompt → 400；缺 model 用缺省 cn 图像模型
-	if rec := post(`{"model":"cn:hunyuan-image-alpha"}`); rec.Code != 400 {
+	if rec := post(`{"model":"hunyuan-image-alpha"}`, ""); rec.Code != 400 {
 		t.Fatalf("缺 prompt 应 400，实际 %d", rec.Code)
 	}
 	f.status, f.body = 200, imageOK
 	f.paths, f.bodies = nil, nil
-	if rec := post(`{"prompt":"一只猫"}`); rec.Code != 200 {
+	if rec := post(`{"prompt":"一只猫"}`, ""); rec.Code != 200 {
 		t.Fatalf("缺省模型应可用，实际 %d %s", rec.Code, rec.Body.String())
 	}
 	var def map[string]any
@@ -139,7 +139,7 @@ func TestImagesGenerationsNoAccountForRealm(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"global:gpt-image-2.5-sunburst","prompt":"a cat"}`))
+		strings.NewReader(`{"model":"gpt-image-2.5-sunburst","prompt":"a cat"}`))
 	req.Header.Set("X-Realm", "global")
 	h.ServeHTTP(rec, req)
 	if rec.Code != 503 {
@@ -163,7 +163,7 @@ func TestImagesRecordedInPanel(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"一只猫"}`))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"一只猫"}`))
 	req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
 	req.Header.Set("User-Agent", "test-client/1.0")
 	h.ServeHTTP(rec, req)
@@ -208,24 +208,25 @@ func TestImagesRecordedInPanel(t *testing.T) {
 // 混档会让 0.55 与 4.84 混成一个假均值——这正是本次修复的靶子。
 func TestImagesChargeRecordedPerTier(t *testing.T) {
 	cases := []struct {
-		name  string
-		model string
-		body  string
-		resp  string
-		want  upstream.ImageChargeAgg
+		name, model, realm string
+		body               string
+		resp               string
+		want               upstream.ImageChargeAgg
 	}{
 		{
 			name:  "global 回执自带 size/quality（high 档 4.84）",
-			model: "global:gpt-image-2.5-sunburst",
-			body:  `{"model":"global:gpt-image-2.5-sunburst","prompt":"a cat","size":"512x512"}`,
+			realm: "global",
+			model: "gpt-image-2.5-sunburst",
+			body:  `{"model":"gpt-image-2.5-sunburst","prompt":"a cat","size":"512x512"}`,
 			resp: `{"code":0,"data":{"created":1,"size":"1024x1024","quality":"high",` +
 				`"data":[{"b64_json":"AAA"}],"usage":{"output_image_tokens":35333,"output_image_counts":1,"credit":4.84}}}`,
 			want: upstream.ImageChargeAgg{Size: "1024x1024", Quality: "high", Last: 4.84, LastTokens: 35333},
 		},
 		{
 			name:  "CN 回执不带 size（回落请求体，每张固定 5.71）",
-			model: "cn:hunyuan-image-alpha",
-			body:  `{"model":"cn:hunyuan-image-alpha","prompt":"a cat","size":"512x512"}`,
+			realm: "cn",
+			model: "hunyuan-image-alpha",
+			body:  `{"model":"hunyuan-image-alpha","prompt":"a cat","size":"512x512"}`,
 			resp: `{"code":0,"data":{"created":1,"data":[{"url":"https://cos/x.png"}],` +
 				`"usage":{"input_tokens":334,"output_tokens":1118,"total_tokens":1452,"output_image_counts":1,"credit":5.71}}}`,
 			want: upstream.ImageChargeAgg{Size: "512x512", Quality: "", Last: 5.71, LastTokens: 0},
@@ -238,18 +239,12 @@ func TestImagesChargeRecordedPerTier(t *testing.T) {
 			h := NewHandler(Config{Pool: imagePool(), Upstream: up})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest("POST", "/v1/images/generations", strings.NewReader(c.body))
-			if strings.Contains(c.body, `"global:`) {
-				req.Header.Set("X-Realm", "global")
-			}
+			req.Header.Set("X-Realm", c.realm)
 			h.ServeHTTP(rec, req)
 			if rec.Code != 200 {
 				t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 			}
-			realm, bare := "global", "gpt-image-2.5-sunburst"
-			if strings.HasPrefix(c.model, "cn:") {
-				realm, bare = "cn", "hunyuan-image-alpha"
-			}
-			got := up.ImageCharges(realm, bare)
+			got := up.ImageCharges(c.realm, c.model)
 			if len(got) != 1 {
 				t.Fatalf("应记 1 档，实际 %+v", got)
 			}
@@ -276,7 +271,7 @@ func TestImagesEdits(t *testing.T) {
 	// ① JSON：image 单值归一成数组
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/edits",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"改成蓝色","image":"data:image/png;base64,AAAA"}`)))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"改成蓝色","image":"data:image/png;base64,AAAA"}`)))
 	if rec.Code != 200 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -292,7 +287,7 @@ func TestImagesEdits(t *testing.T) {
 	// ② multipart：文件字段转 data URL
 	var buf strings.Builder
 	mw := multipart.NewWriter(&buf)
-	_ = mw.WriteField("model", "cn:hunyuan-image-alpha")
+	_ = mw.WriteField("model", "hunyuan-image-alpha")
 	_ = mw.WriteField("prompt", "改成蓝色")
 	_ = mw.WriteField("n", "1")
 	fw, _ := mw.CreateFormFile("image", "in.png")
@@ -322,7 +317,7 @@ func TestImagesEdits(t *testing.T) {
 	// ③ 缺图 → 400（图生图必须有 image）
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/edits",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"x"}`)))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"x"}`)))
 	if rec.Code != 400 {
 		t.Fatalf("缺 image 应 400，实际 %d", rec.Code)
 	}
@@ -356,7 +351,7 @@ func TestImagesRetryRotatesAccount(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"一只猫"}`)))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"一只猫"}`)))
 	if rec.Code != 200 {
 		t.Fatalf("换号后应成功：code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -382,16 +377,16 @@ func TestImagesRetryRotatesAccount(t *testing.T) {
 // 域没有路由是域级配置。11101 同理（body 本身畸形）。所以断言「只打一次上游」。
 func TestImagesFailFastOnAccountIndependentErrors(t *testing.T) {
 	cases := []struct {
-		name  string
-		model string
-		body  string
-		want  string
+		name, model, realm string
+		body               string
+		want               string
 		// 两个同域账号，才能证明没换号
 		accts []*auth.Auth
 	}{
 		{
 			name:  "14401 模型在本域无路由",
-			model: "global:hunyuan-image-alpha",
+			realm: "global",
+			model: "hunyuan-image-alpha",
 			body:  `{"code":14401,"msg":"Create image failed with error: Image model [hunyuan-image-alpha] route config not found"}`,
 			want:  "14401",
 			accts: []*auth.Auth{
@@ -401,7 +396,8 @@ func TestImagesFailFastOnAccountIndependentErrors(t *testing.T) {
 		},
 		{
 			name:  "11101 请求体被上游拒",
-			model: "cn:hunyuan-image-alpha",
+			realm: "cn",
+			model: "hunyuan-image-alpha",
 			body:  `{"code":11101,"msg":"Unmarshal chat params failed with error: unexpected EOF"}`,
 			want:  "11101",
 			accts: []*auth.Auth{
@@ -417,9 +413,7 @@ func TestImagesFailFastOnAccountIndependentErrors(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations",
 				strings.NewReader(`{"model":"`+c.model+`","prompt":"a cat"}`))
-			if strings.HasPrefix(c.model, "global:") {
-				req.Header.Set("X-Realm", "global")
-			}
+			req.Header.Set("X-Realm", c.realm)
 			h.ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusBadRequest {

@@ -274,7 +274,6 @@ func TestRealmFallbackBlockedMatrix(t *testing.T) {
 		key     string
 		headers map[string]string
 	}{
-		{"path", "/intl/v1/chat/completions", "sk-admin-123456", nil},
 		{"header", "/v1/chat/completions", "sk-admin-123456", map[string]string{"X-Realm": "global"}},
 		{"query", "/v1/chat/completions?realm=global", "sk-admin-123456", nil},
 	}

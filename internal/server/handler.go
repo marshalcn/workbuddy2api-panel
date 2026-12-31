@@ -542,6 +542,44 @@ func (h *Handler) isPanelPath(p string) bool {
 	return strings.HasPrefix(p, base+"/")
 }
 
+// isRemovedEntryPathPrefix 判断请求是否使用已移除的 /cn 或 /intl 路径前缀入口。
+func isRemovedEntryPathPrefix(path string) bool {
+	return path == "/cn" || strings.HasPrefix(path, "/cn/") ||
+		path == "/intl" || strings.HasPrefix(path, "/intl/")
+}
+
+// withRemovedPathAuth 旧路径入口只做鉴权（无/错凭据 401），不解析入口域：
+// 有效凭据即使带非法/冲突显式声明，也应得到明确的 entry_path_removed 迁移错误。
+func (h *Handler) withRemovedPathAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			if k := r.Header.Get("x-api-key"); k != "" {
+				r.Header.Set("Authorization", "Bearer "+k)
+			}
+		}
+		auth := h.authenticateGateway(r)
+		if !auth.OK {
+			if wantsAnthropicAuthError(r) {
+				writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid API key")
+				return
+			}
+			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// entryPathRemoved 对旧路径入口返回明确迁移错误（按协议形状）。
+func (h *Handler) entryPathRemoved(w http.ResponseWriter, r *http.Request) {
+	msg := "路径前缀入口已移除：请改用绑定国内版/国际版的入口密钥访问 /v1/...（不再支持 /cn 或 /intl 路径前缀）"
+	if wantsAnthropicAuthError(r) {
+		writeAnthropicErrorCode(w, http.StatusBadRequest, "invalid_request_error", "entry_path_removed", msg)
+		return
+	}
+	writeOpenAIError(w, http.StatusBadRequest, "entry_path_removed", msg)
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origPath := r.URL.Path
 	// 本地页面跨域（applyCORS，见文件末尾）：CORS 头必须在任何 WriteHeader 之前落，401/403 与
@@ -564,8 +602,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusForbidden, "ip_blocked", "client IP is blocked by gateway policy")
 		return
 	}
-	// 显式入口路径 /cn/... 与 /intl/...：先归一化路径再进 mux，原路径留给日志归档。
-	r = normalizeEntryPath(r)
+	// 路径前缀入口 /cn/... 与 /intl/... 已移除：有效凭据回 400 entry_path_removed
+	// （无/错凭据仍 401，保持鉴权边界）；不再剥离前缀路由。
+	if isRemovedEntryPathPrefix(r.URL.Path) {
+		h.withRemovedPathAuth(h.entryPathRemoved)(w, r)
+		return
+	}
 	if h.cfg.RequestLog != nil && r.Method == http.MethodPost && isChatEntry(r.URL.Path) {
 		trace := &requestTrace{id: reqlog.NewRequestID(), start: time.Now(), path: origPath}
 		if h.loadLive().RecordClientInfo {
@@ -1495,8 +1537,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 在提示词/模型名改写之前取（那些改写不动 tools / messages[].tool_calls 子树）。
 	declaredTools := toolNamesIfPresent(body)
 
-	// 入口域 + 模型名解析：入口决定默认域，旧前缀 cn:/global:/intl: 按兼容开关
-	// 处理（同域剥离、跨域仅在 legacy_model_prefix 且非显式入口时允许并记 WARN）。
+	// 入口域 + 模型名解析：入口决定域，请求模型名只接受裸名（旧域前缀已移除，带前缀 400）。
 	modelRes, merr := h.resolveEntryModel(r, peek.Model)
 	if merr != nil {
 		writeOpenAIError(w, http.StatusBadRequest, entryErrorCode(merr), merr.Error())

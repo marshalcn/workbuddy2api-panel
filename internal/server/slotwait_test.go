@@ -35,7 +35,7 @@ func TestIssue117OneLocked(t *testing.T) {
 		return 200, sseOK, true
 	})
 	h := NewHandler(Config{Pool: p, Upstream: up})
-	rec := doChatReq(t, h, `{"model":"cn:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	rec := doChatReq(t, h, `{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	t.Logf("code=%d uids=%v", rec.Code, hit)
 	if rec.Code != 200 {
 		t.Errorf("期望 200（a2 健康），得到 %d：%s", rec.Code, rec.Body.String())
@@ -75,7 +75,7 @@ func TestIssue117OtherBusyWaitsForSlot(t *testing.T) {
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) { return 200, sseOK, true })
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	start := time.Now()
-	rec := doChatReq(t, h, `{"model":"cn:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	rec := doChatReq(t, h, `{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	t.Logf("code=%d waited=%s body=%.100s", rec.Code, time.Since(start).Round(time.Millisecond), rec.Body.String())
 	if rec.Code != 200 {
 		t.Errorf("名额释放后应 200，得到 %d：%s", rec.Code, rec.Body.String())
@@ -98,7 +98,7 @@ func TestIssue117SlotWaitIsBounded(t *testing.T) {
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) { return 200, sseOK, true })
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	start := time.Now()
-	rec := doChatReq(t, h, `{"model":"cn:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	rec := doChatReq(t, h, `{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("等待应被 busyWaitCap 收住，实际 %v", d)
 	}

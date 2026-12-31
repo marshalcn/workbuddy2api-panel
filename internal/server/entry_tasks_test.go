@@ -34,6 +34,18 @@ func taskGet(t *testing.T, h *Handler, path, key string) *httptest.ResponseRecor
 	return rec
 }
 
+func taskGetHeader(t *testing.T, h *Handler, path, key, realm string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("X-Realm", realm)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 func TestEntryVideoTaskKeyVisibility(t *testing.T) {
 	f := &videoFake{on: func(c videoCall) (int, string) {
 		switch c.Path {
@@ -93,10 +105,10 @@ func TestEntryVideoTaskKeyVisibility(t *testing.T) {
 	if out["model"] != "minimax-video-h3" {
 		t.Fatalf("查询回执 model 应为裸名：%v", out["model"])
 	}
-	// 管理密钥：同域（/intl）可见任意入口密钥任务；默认 cn 仍保持既有跨域隔离。
-	rec = taskGet(t, h, "/intl/v1/videos/task-a", "sk-admin-123456")
+	// 管理密钥：显式 intl 域可见任意入口密钥任务；默认 cn 仍保持既有跨域隔离。
+	rec = taskGetHeader(t, h, "/v1/videos/task-a", "sk-admin-123456", "intl")
 	if rec.Code != 200 {
-		t.Fatalf("管理密钥 /intl 应可见全部入口任务：%d %s", rec.Code, rec.Body)
+		t.Fatalf("管理密钥 X-Realm intl 应可见全部入口任务：%d %s", rec.Code, rec.Body)
 	}
 	rec = taskGet(t, h, "/v1/videos/task-a", "sk-admin-123456")
 	if rec.Code != 404 {
@@ -202,9 +214,9 @@ func TestEntryThreeDTaskKeyVisibility(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("同密钥 GET 3D 查询应 200：%d %s", rec.Code, rec.Body)
 	}
-	rec = postMediaEntry(t, h, "/intl/v1/3d/tasks", `{"job_id":"job-a"}`, "sk-admin-123456", "")
+	rec = postMediaEntry(t, h, "/v1/3d/tasks", `{"job_id":"job-a"}`, "sk-admin-123456", "intl")
 	if rec.Code != 200 {
-		t.Fatalf("管理密钥 /intl 应可见 3D 任务：%d %s", rec.Code, rec.Body)
+		t.Fatalf("管理密钥 X-Realm intl 应可见 3D 任务：%d %s", rec.Code, rec.Body)
 	}
 	rec = postMediaEntry(t, h, "/v1/3d/tasks", `{"job_id":"job-a"}`, "sk-admin-123456", "")
 	if rec.Code != 404 {

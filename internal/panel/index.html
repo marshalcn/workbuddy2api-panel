@@ -2096,7 +2096,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           </div>
           <div class="entry-warning" id="entryModelRulesWarnings" hidden></div>
           <div class="entry-warning" id="entryBareRealmNote">
-            <b>models.bare_realm 已废弃：</b>不再提供可编辑项，原值仅保留不参与路由；入口域由路径前缀（<code>/cn</code>、<code>/intl</code>）、入口密钥绑定与 <code>X-Realm</code> / <code>?realm=</code> 决定。请改用入口密钥/路径路由，废弃配置只读展示。
+            <b>models.bare_realm 已废弃：</b>不再提供可编辑项，原值仅保留不参与路由；入口域由入口密钥绑定与 <code>X-Realm</code> / <code>?realm=</code>（未绑定密钥时）决定。路径前缀入口已移除，请改用绑定域的入口密钥访问 <code>/v1/...</code>；废弃配置只读展示。
           </div>
           <div class="entry-model-rules-grid">
             <label class="fld"><span class="lb">隐藏模型（models.hidden，当前域裸名）</span>
@@ -2531,7 +2531,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <div class="pad">
             <div class="switch"><span class="lb">启用跨入口回退（国际版 → 国内版）</span>
               <input type="checkbox" name="gateway_realm_fallback_enabled" id="gatewayRealmFallbackEnabled"></div>
-            <div class="hint" id="entryFallbackNote">默认关闭。开启后，仅未显式绑定入口的请求（未绑定域密钥、非 /cn 或 /intl 路径、无 X-Realm / ?realm=、无旧模型前缀）且模型两域都提供时，国际版（global）遇 429 / 6004 或本地无可用账号才单向回退到国内版（cn）；显式入口、专属模型、风控/参数/鉴权错误不回退；已开始输出的流不会换域重试。保存即热生效，无需重启。</div>
+            <div class="hint" id="entryFallbackNote">默认关闭。开启后，仅未绑定域密钥且无显式声明的请求（无 X-Realm / ?realm=）且模型两域都提供时，国际版（global）遇 429 / 6004 / 14024 或本地无可用账号才单向回退到国内版（cn）；显式入口、专属模型、风控/参数/鉴权错误不回退；已开始输出的流不会换域重试。保存即热生效，无需重启。</div>
           </div>
         </div>
         </div>
@@ -2807,7 +2807,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                   <option value="global">global 优先，不可用回 cn</option>
                   <option value="auto">auto — 两域按可接号数取多</option>
                 </select>
-                <span class="hint">已废弃：models.bare_realm 不再可编辑，入口域由路径前缀（/cn、/intl）、入口密钥绑定与 X-Realm / ?realm= 决定；此原值仅保留不丢，不再影响路由。请改用入口密钥/路径路由；按域编辑模型规则请到「模型与档位 → 当前域模型规则」。</span></label>
+                <span class="hint">已废弃：models.bare_realm 不再可编辑，入口域由入口密钥绑定与 X-Realm / ?realm=（未绑定密钥时）决定；此原值仅保留不丢，不再影响路由。路径前缀入口已移除，请改用绑定域的入口密钥；按域编辑模型规则请到「模型与档位 → 当前域模型规则」。</span></label>
               </details>
             </div>
           </div>
@@ -3140,7 +3140,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <div class="entry-key-hint">
             <span class="entry-badge entry-badge-admin">管理密钥</span>
             （配置文件 <code>api_key</code> / 环境变量 <code>WB2A_API_KEY</code>）在列表中只读标记，<b>不可删除</b>、不可通过入口密钥 API 修改；配置了入口密钥时请至少保留一个有效管理密钥。
-            <br>入口地址：<code>/v1</code>（按密钥绑定域 / 默认域）、<code>/cn/v1</code>（国内版 CN）、<code>/intl/v1</code>（国际版 Global）。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。每行「校验」用当前运行期配置模拟鉴权与入口域解析，确认密钥是否生效及实际落域（不触达上游、不扣费）。
+            <br>入口地址统一为 <code>/v1</code>：由入口密钥绑定域决定走国内版 CN / 国际版 Global（未绑定域则跟随默认域 / 显式声明）；不再使用 <code>/cn/v1</code>、<code>/intl/v1</code> 路径前缀。密钥列表默认只显示脱敏值，点击「显示明文」或「复制」才会显式取回明文；删除为软删除，原文立即抹除且不能再通过鉴权，仅保留身份与名称用于历史归属。每行「校验」用当前运行期配置模拟鉴权与入口域解析，确认密钥是否生效及实际落域（不触达上游、不扣费）。
           </div>
           <div id="entryKeyFormWrap" hidden>
             <form id="entryKeyForm" class="entry-key-form" autocomplete="off">

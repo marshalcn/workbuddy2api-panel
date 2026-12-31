@@ -76,7 +76,7 @@ func TestChatKimiRateLimitStillAllowsDeepSeekSameAccount(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","messages":[]}`)))
 		return rec.Code
 	}
-	if code := chat("cn:kimi-k3.1-pro"); code != 429 {
+	if code := chat("kimi-k3.1-pro"); code != 429 {
 		t.Fatalf("first status=%d", code)
 	}
 	if code := chat("kimi-k3.1-pro"); code != 429 {

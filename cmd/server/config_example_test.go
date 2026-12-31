@@ -43,17 +43,17 @@ func TestConfigExampleIsValid(t *testing.T) {
 	if c.Pool.ModelFallback == nil {
 		t.Error("pool.model_fallback 示例应存在（空对象即可），否则用户不知道有这张表")
 	}
-	// 入口化 gateway 节（#19）：四个字段与说明都必须在示例里可见；默认值保持
-	// default_realm=cn、api_keys 为空、回退关闭、新配置旧前缀兼容关闭。
+	// 入口化 gateway 节（#19/#20）：字段与说明都必须在示例里可见；默认值保持
+	// default_realm=cn、api_keys 为空、回退关闭；旧模型前缀兼容字段已移除。
 	if c.Gateway.DefaultRealm != "cn" || c.Gateway.APIKeys == nil ||
-		c.Gateway.RealmFallbackEnabled || c.Gateway.LegacyModelPrefix {
+		c.Gateway.RealmFallbackEnabled {
 		t.Errorf("gateway 示例默认值不符: %+v", c.Gateway)
 	}
 	rawStr := string(raw)
 	for _, k := range []string{
 		`"_default_realm_comment"`, `"_api_keys_comment"`, `"_api_keys_example"`,
-		`"_realm_fallback_enabled_comment"`, `"_legacy_model_prefix_comment"`,
-		`"realm_fallback_enabled"`, `"legacy_model_prefix"`, `"api_keys"`,
+		`"_realm_fallback_enabled_comment"`,
+		`"realm_fallback_enabled"`, `"api_keys"`,
 	} {
 		if !strings.Contains(rawStr, k) {
 			t.Errorf("config.example.json gateway 示例缺少 %s", k)

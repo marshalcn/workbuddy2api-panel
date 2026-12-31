@@ -356,7 +356,7 @@ func TestModelFallbackRealmPrefixedKey(t *testing.T) {
 			return map[string]string{"global:deepseek-v4.1-flash": "deepseek-v4.1-flash-sg"}
 		},
 	})
-	body := `{"model":"global:deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`
+	body := `{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()

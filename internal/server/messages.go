@@ -102,8 +102,14 @@ func (h *Handler) messages(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
+	// 先校验请求模型名（旧域前缀直接 400，先于白名单与托管工具探测/检索）。
+	modelRaw := chatBodyModel(chat)
+	if _, merr := h.resolveEntryModel(r, modelRaw); merr != nil {
+		writeEntryError(w, merr, true)
+		return
+	}
 	// 入口密钥模型白名单先于托管工具探测/检索：被拒模型不能先触达上游。
-	if !h.entryKeyAllowsChatModel(r, chatBodyModel(chat)) {
+	if !h.entryKeyAllowsChatModel(r, modelRaw) {
 		writeEntryKeyLimitError(w, r, http.StatusForbidden, "key_restricted",
 			"this entry API key is not allowed to use the requested model")
 		return

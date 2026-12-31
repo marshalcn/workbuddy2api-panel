@@ -687,8 +687,8 @@ func TestContinueReaderSeg2StreamCutBlindRetry(t *testing.T) {
 
 func TestBareModelOfStripsRealmPrefix(t *testing.T) {
 	cases := []struct{ body, want string }{
-		{`{"model":"cn:glm-5.2"}`, "glm-5.2"},
-		{`{"model":"global:gpt-x"}`, "gpt-x"},
+		{`{"model":"glm-5.2"}`, "glm-5.2"},
+		{`{"model":"gpt-x"}`, "gpt-x"},
 		{`{"model":"glm-5.2"}`, "glm-5.2"},
 		{`{"model":"weird:model"}`, "weird:model"},
 		{`not json`, "?"},
@@ -706,7 +706,7 @@ func TestContinueFrameUsesBareModel(t *testing.T) {
 	up, _ := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	// 显式 max_tokens → limitSet，断流后不续写，直接补 error 帧。
 	cut := `data: {"id":"c1","choices":[{"index":0,"delta":{"content":"半截"}}]}` + "\n\n"
-	r := newTestContinueReader(t, up, `{"model":"cn:glm-5.2","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`,
+	r := newTestContinueReader(t, up, `{"model":"glm-5.2","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`,
 		io.NopCloser(strings.NewReader(cut)))
 	out, err := io.ReadAll(r)
 	if err != nil {
@@ -716,7 +716,7 @@ func TestContinueFrameUsesBareModel(t *testing.T) {
 	if n := strings.Count(s, `"code":"upstream_stream_interrupted"`); n != 1 {
 		t.Fatalf("断流应补恰好一帧 error，got=%d:\n%s", n, s)
 	}
-	if strings.Contains(s, `"model":"cn:glm-5.2"`) {
+	if strings.Contains(s, `"model":"glm-5.2"`) {
 		t.Fatalf("error 帧不该泄露路由前缀:\n%s", s)
 	}
 }

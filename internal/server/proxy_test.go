@@ -90,7 +90,7 @@ func TestProxyFailureDoesNotReplayAccountRequests(t *testing.T) {
 		{"/v1/chat/completions", `{"model":"glm-5.3","messages":[{"role":"user","content":"hi"}]}`},
 		{"/v1/search", `{"query":"hi"}`},
 		{"/v1/tools/search", `{"query":"hi"}`},
-		{"/v1/images/generations", `{"model":"cn:hunyuan-image-alpha","prompt":"hi"}`},
+		{"/v1/images/generations", `{"model":"hunyuan-image-alpha","prompt":"hi"}`},
 		{"/v1/embeddings", `{"model":"bge-m3","input":"hi"}`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {

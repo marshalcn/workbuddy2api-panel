@@ -35,7 +35,7 @@ func TestChatQueueBusyWaitsThenRescues(t *testing.T) {
 		BusyWaitMax: 50 * time.Millisecond, // 上游口径 40s，测试里压到 50ms
 	})
 	req := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -66,7 +66,7 @@ func TestChatQueueBusyWithoutWaitReturns429(t *testing.T) {
 		MaxRotate: 1,
 	})
 	req := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -119,7 +119,7 @@ func TestChatQueueBusyCancellationStopsWithoutSecondSubmission(t *testing.T) {
 		}
 		cancel()
 	}()
-	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -134,7 +134,7 @@ func TestChatQueueBusyTerminalStillReturnsRetryableResponse(t *testing.T) {
 		Pool: testPoolWith(&auth.Auth{UID: "g1", Domain: "www.workbuddy.ai", AccessToken: "a", ExpiresAt: 9999999999}), Upstream: up, MaxRotate: 1,
 		BusyRetry: true, BusyWaitMax: time.Millisecond,
 	})
-	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

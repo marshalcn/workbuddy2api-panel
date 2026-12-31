@@ -217,7 +217,7 @@
       '<button type="button" class="xs primary" id="entryDefaultSwitch" data-entry-switch="' + target + '"' +
       (switchingDefault ? ' disabled' : '') + '>' + (switchingDefault ? '切换中…' : '切换默认域为 ' + escapeHTML(realmLabel(target))) + '</button>' +
       '</div>' +
-      '<div class="entry-default-note">默认域只影响未绑定域的入口密钥/请求；入口密钥显式绑域、路径前缀与 X-Realm / ?realm= 优先于默认域。</div>' +
+      '<div class="entry-default-note">默认域只影响未绑定域的入口密钥/请求；入口密钥显式绑域优先（绑定后忽略 X-Realm / ?realm=），未绑定密钥时才看 X-Realm / ?realm= 再落到默认域。</div>' +
       err + '</div>';
   }
 
@@ -397,7 +397,6 @@
 
   function entryKeyRealmSourceLabel(src) {
     if (src === 'key') return '密钥绑定域';
-    if (src === 'path') return '路径入口';
     if (src === 'explicit') return '显式声明';
     if (src === 'default') return '网关默认域';
     if (src === 'fallback') return '兜底域';

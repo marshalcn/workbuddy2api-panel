@@ -63,7 +63,7 @@ func TestChatModelBusyRotationExhaustedReturns503(t *testing.T) {
 	})
 	p := testPoolWith(&auth.Auth{UID: "g1", Domain: "www.workbuddy.ai", AccessToken: "a", ExpiresAt: 9999999999})
 	h := NewHandler(Config{Pool: p, Upstream: up, MaxRotate: 1})
-	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","messages":[]}`))
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","messages":[]}`))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -90,7 +90,7 @@ func TestChatModelBusyWaitRescues(t *testing.T) {
 	// 80ms 的「14003 冷却」：语义与 CooldownModelBusy 同形，只是短到测试可等。
 	p.CooldownSoftForModel("g1", time.Second, time.Now().Add(80*time.Millisecond), "deepseek-v4.1-flash", "14003 model busy")
 	h := NewHandler(Config{Pool: p, Upstream: up})
-	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"global:deepseek-v4.1-flash","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"deepseek-v4.1-flash","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Realm", "global")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

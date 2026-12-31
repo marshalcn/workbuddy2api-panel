@@ -16,7 +16,7 @@ func TestImageModelMissingMarksGone(t *testing.T) {
 	h := NewHandler(Config{Pool: imagePool(), Upstream: up})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/images/generations",
-		strings.NewReader(`{"model":"cn:hunyuan-image-alpha","prompt":"x"}`)))
+		strings.NewReader(`{"model":"hunyuan-image-alpha","prompt":"x"}`)))
 	if rec.Code != 400 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}

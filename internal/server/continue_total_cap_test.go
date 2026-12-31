@@ -126,7 +126,7 @@ func TestContinueNoLimitLongAnswerNotCappedByFloor(t *testing.T) {
 		})
 		r := newContinueReaderWithFloor(context.Background(), up,
 			&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-			[]byte(`{"model":"cn:deepseek-v4.1-flash","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
+			[]byte(`{"model":"deepseek-v4.1-flash","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
 			"1.2.3.4", upstream.ChatMeta{},
 			io.NopCloser(strings.NewReader(cutSegment("s0", 32000))), upstream.MinOutputBudget(effort))
 		out := readReader(t, r)
@@ -147,7 +147,7 @@ func TestContinueLongAnswerLimitAtLowEffort(t *testing.T) {
 	})
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":32000,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":32000,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{},
 		io.NopCloser(strings.NewReader(cutSegment("s0", 32000))), upstream.MinOutputBudget("low"))
 	out := readReader(t, r)

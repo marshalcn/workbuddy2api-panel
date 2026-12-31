@@ -10,7 +10,7 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
-const browserCompleteAgentBody = `{"model":"cn:deepseek-v4.1-flash",` +
+const browserCompleteAgentBody = `{"model":"deepseek-v4.1-flash",` +
 	`"tools":[{"type":"function","function":{"name":"view_image","parameters":{"type":"object"}}}],` +
 	`"messages":[{"role":"user","content":"继续处理浏览器任务"},` +
 	`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"view_image","arguments":"{}"}}]},` +

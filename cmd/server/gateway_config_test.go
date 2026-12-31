@@ -14,34 +14,22 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
-// TestGatewayLegacyPrefixMigrationDefault 老配置（无 gateway 节）兼容窗口默认开启；
-// 出现 gateway 节但省略该键默认关闭；显式值以文件为准。
-func TestGatewayLegacyPrefixMigrationDefault(t *testing.T) {
+// TestGatewayOldConfigDefaults 老配置（无 gateway 节）零手工迁移：默认域 cn、
+// 回退关闭、入口密钥为空；旧 legacy_model_prefix 字段已移除（残留键被忽略）。
+func TestGatewayOldConfigDefaults(t *testing.T) {
 	c, err := ParseConfig([]byte(`{"api_key":"sk-strong-123456"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Gateway.LegacyModelPrefix {
-		t.Error("缺 gateway 节的老配置应默认开启 legacy_model_prefix")
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.RealmFallbackEnabled || len(c.Gateway.APIKeys) != 0 {
+		t.Errorf("老配置 gateway 默认值不对: %+v", c.Gateway)
 	}
-	if c.Gateway.DefaultRealm != "cn" {
-		t.Errorf("默认域 = %q, want cn", c.Gateway.DefaultRealm)
-	}
-
-	c, err = ParseConfig([]byte(`{"api_key":"sk-strong-123456","gateway":{}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Gateway.LegacyModelPrefix {
-		t.Error("新配置（有 gateway 节但省略 legacy_model_prefix）应默认关闭")
-	}
-
 	c, err = ParseConfig([]byte(`{"api_key":"sk-strong-123456","gateway":{"legacy_model_prefix":true}}`))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("残留 legacy_model_prefix 不应阻止加载: %v", err)
 	}
-	if !c.Gateway.LegacyModelPrefix {
-		t.Error("显式 legacy_model_prefix=true 应保留")
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.RealmFallbackEnabled {
+		t.Errorf("旧字段应被忽略: %+v", c.Gateway)
 	}
 }
 
@@ -188,7 +176,6 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 		"gateway":{
 			"default_realm":"global",
 			"realm_fallback_enabled":true,
-			"legacy_model_prefix":true,
 			"api_keys":[{"id":"k1","key":"sk-entry-111111","realm":"global","max_concurrent":2}]
 		}
 	}`
@@ -203,8 +190,8 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 	if snap.DefaultRealm != "global" {
 		t.Errorf("DefaultRealm 热更 = %q, want global", snap.DefaultRealm)
 	}
-	if !snap.RealmFallbackEnabled || !snap.LegacyModelPrefix {
-		t.Errorf("回退/兼容开关未热更: %+v", snap)
+	if !snap.RealmFallbackEnabled {
+		t.Errorf("回退开关未热更: %+v", snap)
 	}
 	if len(snap.APIKeys) != 1 || snap.APIKeys[0].ID != "k1" || snap.APIKeys[0].Realm != "global" || snap.APIKeys[0].MaxConcurrent != 2 {
 		t.Errorf("APIKeys 快照不对: %+v", snap.APIKeys)
@@ -228,7 +215,7 @@ func TestGatewayHotReloadInSaveConfig(t *testing.T) {
 	}
 }
 
-func TestFillMissingGatewayKeysKeepsLegacyCompatTrueForOldConfig(t *testing.T) {
+func TestFillMissingGatewayKeysAddsDefaultsForOldConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	old := `{"listen":"127.0.0.1:9999","api_key":"sk-keep-me"}`
@@ -248,15 +235,18 @@ func TestFillMissingGatewayKeysKeepsLegacyCompatTrueForOldConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	gw := m["gateway"].(map[string]any)
-	if gw["legacy_model_prefix"] != true {
-		t.Errorf("老配置补齐的 legacy_model_prefix 应为 true，得 %v", gw["legacy_model_prefix"])
+	if _, has := gw["legacy_model_prefix"]; has {
+		t.Errorf("补齐老配置不应再写入已移除的 legacy_model_prefix: %v", gw)
+	}
+	if gw["default_realm"] != "cn" || gw["realm_fallback_enabled"] != false {
+		t.Errorf("补齐的 gateway 默认值不对: %v", gw)
 	}
 	c, err := ParseConfig(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Gateway.LegacyModelPrefix {
-		t.Error("补齐后重新加载兼容窗口应保持开启")
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.RealmFallbackEnabled {
+		t.Errorf("补齐后重新加载 gateway 默认值不对: %+v", c.Gateway)
 	}
 }
 
@@ -265,16 +255,19 @@ func TestConfigExampleGatewayKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"gateway"`, `"default_realm"`, `"api_keys"`, `"realm_fallback_enabled"`, `"legacy_model_prefix"`} {
+	for _, key := range []string{`"gateway"`, `"default_realm"`, `"api_keys"`, `"realm_fallback_enabled"`} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("config.example.json 缺少 %s", key)
 		}
+	}
+	if strings.Contains(string(raw), `"legacy_model_prefix"`) {
+		t.Error("config.example.json 不应再包含已移除的 legacy_model_prefix")
 	}
 	c, err := ParseConfig(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Gateway.DefaultRealm != "cn" || c.Gateway.LegacyModelPrefix || c.Gateway.RealmFallbackEnabled {
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.RealmFallbackEnabled {
 		t.Errorf("示例 gateway 默认值不对: %+v", c.Gateway)
 	}
 }

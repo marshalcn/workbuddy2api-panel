@@ -31,7 +31,7 @@ func TestImagesB64JSONConversion(t *testing.T) {
 		cdn.URL + `/img.png"}],"usage":{"credit":5.71}}}`}
 	h := NewHandler(Config{Pool: imagePool(), Upstream: f.client()})
 
-	rec := postImage(t, h, `{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)
+	rec := postImage(t, h, `{"model":"hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -59,7 +59,7 @@ func TestImagesB64JSONKeepsURLOnFetchFailure(t *testing.T) {
 		`"usage":{"credit":5.71}}}`}
 	h := NewHandler(Config{Pool: imagePool(), Upstream: f.client()})
 
-	rec := postImage(t, h, `{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)
+	rec := postImage(t, h, `{"model":"hunyuan-image-alpha","prompt":"一只猫","response_format":"b64_json"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -82,14 +82,14 @@ func TestImagesRejectsNMoreThanOne(t *testing.T) {
 	f := &imageFake{status: 200, body: imageOK}
 	h := NewHandler(Config{Pool: imagePool(), Upstream: f.client()})
 
-	rec := postImage(t, h, `{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","n":2}`)
+	rec := postImage(t, h, `{"model":"hunyuan-image-alpha","prompt":"一只猫","n":2}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("code=%d want 400 body=%s", rec.Code, rec.Body)
 	}
 	if len(f.paths) != 0 {
 		t.Fatalf("n>1 不该打上游，实际 %d 次", len(f.paths))
 	}
-	if rec := postImage(t, h, `{"model":"cn:hunyuan-image-alpha","prompt":"一只猫","n":1}`); rec.Code != http.StatusOK {
+	if rec := postImage(t, h, `{"model":"hunyuan-image-alpha","prompt":"一只猫","n":1}`); rec.Code != http.StatusOK {
 		t.Fatalf("n=1 应正常出图，code=%d body=%s", rec.Code, rec.Body)
 	}
 }

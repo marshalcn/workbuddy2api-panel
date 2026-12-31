@@ -168,13 +168,13 @@ func TestEntryCatalogScopesModelsPerRealm(t *testing.T) {
 		t.Errorf("gl-route routed_to 应为裸名 gl-only: %v", gl["gl-route"])
 	}
 
-	// 路径入口 /intl/v1/models 等价于 global。
-	glPath := modelIDsFromList(t, getJSON(t, h, "/intl/v1/models", "sk-admin-123456", nil))
+	// 显式声明 X-Realm intl 等价于 global。
+	glPath := modelIDsFromList(t, getJSON(t, h, "/v1/models", "sk-admin-123456", map[string]string{"X-Realm": "intl"}))
 	if _, ok := glPath["shared"]; !ok || glPath["shared"]["name"] != "Global Shared" {
-		t.Errorf("/intl/v1/models 应返回 global 目录: %v", glPath)
+		t.Errorf("X-Realm intl /v1/models 应返回 global 目录: %v", glPath)
 	}
 	if _, ok := glPath["cn-only"]; ok {
-		t.Errorf("/intl/v1/models 不应含 CN 模型: %v", glPath)
+		t.Errorf("X-Realm intl /v1/models 不应含 CN 模型: %v", glPath)
 	}
 }
 
@@ -204,7 +204,7 @@ func TestEntryCatalogAnthropicAliasesScoped(t *testing.T) {
 		t.Errorf("cn Anthropic 目录不应含 global 别名: %v", cnIDs)
 	}
 
-	glRec := getJSON(t, h, "/intl/v1/models", "sk-admin-123456", map[string]string{"anthropic-version": "2023-06-01"})
+	glRec := getJSON(t, h, "/v1/models", "sk-admin-123456", map[string]string{"anthropic-version": "2023-06-01", "X-Realm": "intl"})
 	var glBody struct {
 		Data []map[string]any `json:"data"`
 	}
@@ -228,7 +228,7 @@ func TestEntryCatalogAnthropicAliasesScoped(t *testing.T) {
 func TestEntryCatalogCodexScoped(t *testing.T) {
 	resetDynamicModelsCache()
 	h := entryCatalogTestHandler(t)
-	rec := getJSON(t, h, "/intl/codex/models", "sk-admin-123456", nil)
+	rec := getJSON(t, h, "/codex/models", "sk-admin-123456", map[string]string{"X-Realm": "intl"})
 	if rec.Code != 200 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
@@ -285,10 +285,20 @@ func TestEntryCatalogCapacityAndErrors(t *testing.T) {
 	if glCap.ModelAvail != 1 || glCap.Avail != 2 {
 		t.Fatalf("global capacity=%+v want 1/1", glCap)
 	}
-	// 冲突：路径 /cn + global 密钥。
-	conflict := getJSON(t, h, "/cn/v1/capacity?model=shared", "sk-global-111111", nil)
+	// 未绑定密钥的显式冲突：query realm=cn 与 X-Realm global。
+	conflict := getJSON(t, h, "/v1/capacity?model=shared&realm=cn", "sk-admin-123456", map[string]string{"X-Realm": "global"})
 	if conflict.Code != 400 || openAIErrorCode(t, conflict) != "entry_conflict" {
 		t.Fatalf("capacity 冲突应 400 entry_conflict: status=%d body=%s", conflict.Code, conflict.Body)
+	}
+	// 旧路径已移除：绑定密钥也不接受 /cn 前缀。
+	removed := getJSON(t, h, "/cn/v1/capacity?model=shared", "sk-global-111111", nil)
+	if removed.Code != 400 || openAIErrorCode(t, removed) != "entry_path_removed" {
+		t.Fatalf("capacity 旧路径应 400 entry_path_removed: status=%d body=%s", removed.Code, removed.Body)
+	}
+	// 绑定密钥忽略显式声明：global 密钥带 X-Realm cn 仍走 global。
+	bound := getJSON(t, h, "/v1/capacity?model=shared", "sk-global-111111", map[string]string{"X-Realm": "cn"})
+	if bound.Code != 200 {
+		t.Fatalf("绑定 global 密钥应忽略 X-Realm cn: status=%d body=%s", bound.Code, bound.Body)
 	}
 	// 非法域。
 	bad := getJSON(t, h, "/v1/capacity?model=shared", "sk-admin-123456", map[string]string{"X-Realm": "moon"})

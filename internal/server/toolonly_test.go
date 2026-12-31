@@ -32,7 +32,7 @@ const segToolOnlyText = `data: {"id":"t3","choices":[{"index":0,"delta":{"conten
 	"data: [DONE]\n\n"
 
 // toolLoopBody 末条是工具结果的 agent 请求（长 prompt 由首段 usage 提供）。
-const toolLoopBody = `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+const toolLoopBody = `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 	`"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 	`"messages":[{"role":"user","content":"查 user-store 的批量赋值"},` +
 	`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
@@ -109,7 +109,7 @@ func TestToolOnlyDiscardsText(t *testing.T) {
 // TestToolOnlyNeedsToolResultLast 末条不是工具结果（闲聊/角色扮演、或模型自己已经
 // 回过一轮）不续写——历史里有没有工具轮是另一件事，这一条只钉「末条」。
 func TestToolOnlyNeedsToolResultLast(t *testing.T) {
-	body := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	body := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"read_file"}}],` +
 		`"messages":[{"role":"user","content":"查 user-store"},` +
 		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
@@ -510,14 +510,14 @@ func TestToolOnlySkipsUserDeliveryTool(t *testing.T) {
 	rescueTrace = true
 	defer func() { rescueTrace = old }()
 
-	sendToUserChatBody := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	sendToUserChatBody := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"SendToUser","parameters":{"type":"object"}}},` +
 		`{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 		`"messages":[{"role":"user","content":"巡检一次"},` +
 		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
 		`{"role":"tool","tool_call_id":"c1","content":"ok"}]}`
 
-	sendToUserFlatBody := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	sendToUserFlatBody := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"name":"SendToUser","parameters":{"type":"object"}}],` +
 		`"messages":[{"role":"user","content":"巡检一次"},` +
 		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"SendToUser","arguments":"{}"}}]},` +
@@ -542,13 +542,13 @@ func TestToolOnlySkipsUserDeliveryTool(t *testing.T) {
 		})
 	}
 
-	proseMentionBody := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	proseMentionBody := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 		`"messages":[{"role":"user","content":"不要把 SendToUser 当成工具名"},` +
 		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},` +
 		`{"role":"tool","tool_call_id":"c1","content":"ok"}]}`
 
-	sendMessageBody := `{"model":"cn:deepseek-v4.1-flash","max_tokens":8192,` +
+	sendMessageBody := `{"model":"deepseek-v4.1-flash","max_tokens":8192,` +
 		`"tools":[{"type":"function","function":{"name":"SendMessage","parameters":{"type":"object"}}},` +
 		`{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],` +
 		`"messages":[{"role":"user","content":"继续排查"},` +

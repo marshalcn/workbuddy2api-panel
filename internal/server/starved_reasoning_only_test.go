@@ -40,7 +40,7 @@ func TestChatRescuesReasoningOnlyStop(t *testing.T) {
 
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":4096,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":4096,"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{}, io.NopCloser(strings.NewReader(segReasoningOnlyStop)), 8192)
 	out, err := io.ReadAll(r)
 	if err != nil {
@@ -72,7 +72,7 @@ func TestChatNoRescueWhenTextPresent(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{}, io.NopCloser(strings.NewReader(testSeg2Text)), 8192)
 	out, _ := io.ReadAll(r)
 	if len(*reqs) != 0 {
@@ -90,7 +90,7 @@ func TestChatNoRescueWhenNoReasoning(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{}, io.NopCloser(strings.NewReader(empty)), 8192)
 	_, _ = io.ReadAll(r)
 	if len(*reqs) != 0 {
@@ -105,7 +105,7 @@ func TestChatNoRescueWhenToolCallsSeen(t *testing.T) {
 	up, reqs := fakeContinueUpstream(t, func(call int) (int, string) { return 200, testSeg2Text })
 	r := newContinueReaderWithFloor(context.Background(), up,
 		&auth.Auth{UID: "u1", AccessToken: "at-1", ExpiresAt: 9999999999},
-		[]byte(`{"model":"cn:deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
+		[]byte(`{"model":"deepseek-v4.1-flash","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`),
 		"1.2.3.4", upstream.ChatMeta{}, io.NopCloser(strings.NewReader(withTools)), 8192)
 	_, _ = io.ReadAll(r)
 	if len(*reqs) != 0 {
@@ -133,7 +133,7 @@ func TestResponsesReasoningOnlyFailsOnlyAfterRescue(t *testing.T) {
 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
 	h := NewHandler(Config{Pool: p, Upstream: up})
 
-	body := `{"model":"cn:deepseek-v4.1-flash","stream":true,"max_output_tokens":4096,
+	body := `{"model":"deepseek-v4.1-flash","stream":true,"max_output_tokens":4096,
 		"reasoning":{"effort":"high"},"input":[{"role":"user","content":"你好"}]}`
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body)))
@@ -159,7 +159,7 @@ func TestResponsesReasoningOnlyFailsOnlyAfterRescue(t *testing.T) {
 // TestChatSkipsReasoningOnlyStopForUserDeliveryTool 声明了 SendToUser 的会话在 finish=stop + 0B 正文时
 // 属于合法静默结束，不触发 starved 关思考重发；但真正的 finish=length 零正文截断仍照常救援。
 func TestChatSkipsReasoningOnlyStopForUserDeliveryTool(t *testing.T) {
-	reqBody := `{"model":"cn:deepseek-v4.1-flash","max_tokens":4096,"reasoning_effort":"high",` +
+	reqBody := `{"model":"deepseek-v4.1-flash","max_tokens":4096,"reasoning_effort":"high",` +
 		`"tools":[{"type":"function","function":{"name":"SendToUser","parameters":{"type":"object"}}}],` +
 		`"messages":[{"role":"user","content":"巡检一次"}]}`
 

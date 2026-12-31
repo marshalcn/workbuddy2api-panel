@@ -137,35 +137,6 @@ func TestRegistryLookupAndConstantTimeShape(t *testing.T) {
 	}
 }
 
-func TestParseEntryPath(t *testing.T) {
-	cases := []struct {
-		path, realm, rest string
-		ok                bool
-	}{
-		{"/cn/v1/chat/completions", "cn", "/v1/chat/completions", true},
-		{"/intl/v1/models", "global", "/v1/models", true},
-		{"/intl/messages", "global", "/messages", true},
-		{"/cn/messages/count_tokens", "cn", "/messages/count_tokens", true},
-		{"/intl/mcp", "global", "/mcp", true},
-		{"/cn/codex/models", "cn", "/codex/models", true},
-		{"/intl/v2/chat/busy", "global", "/v2/chat/busy", true},
-		{"/cn/v1", "cn", "/v1", true},
-		{"/global/v1/models", "", "", false},
-		{"/cn", "", "", false},
-		{"/cn/panel/api/overview", "", "", false},
-		{"/panel/cn/v1/models", "", "", false},
-		{"/v1/models", "", "", false},
-		{"", "", "", false},
-	}
-	for _, c := range cases {
-		realm, rest, ok := ParseEntryPath(c.path)
-		if ok != c.ok || realm != c.realm || rest != c.rest {
-			t.Errorf("ParseEntryPath(%q) = %q,%q,%v; want %q,%q,%v",
-				c.path, realm, rest, ok, c.realm, c.rest, c.ok)
-		}
-	}
-}
-
 func TestParseExplicitRealm(t *testing.T) {
 	if got, err := ParseExplicitRealm("", ""); err != nil || got != "" {
 		t.Errorf("empty = %q,%v", got, err)
@@ -191,13 +162,14 @@ func TestParseExplicitRealm(t *testing.T) {
 }
 
 func TestResolveEntryPrecedence(t *testing.T) {
-	res, err := ResolveEntry(EntryInput{PathRealm: "cn", DefaultRealm: "global"})
-	if err != nil || res.Realm != "cn" || res.Source != SourcePath || !res.Explicit() || res.PathRealm != "cn" {
-		t.Errorf("path 优先: %+v, %v", res, err)
+	res, err := ResolveEntry(EntryInput{KeyRealm: "global", ExplicitRealm: "cn", DefaultRealm: "cn"})
+	if err != nil || res.Realm != "global" || res.Source != SourceKeyBinding || !res.KeyBound || !res.Explicit() {
+		t.Errorf("密钥绑定域最高优先（忽略显式声明）: %+v, %v", res, err)
 	}
-	res, err = ResolveEntry(EntryInput{PathRealm: "global", KeyRealm: "global", ExplicitRealm: "global", DefaultRealm: "cn"})
-	if err != nil || res.Realm != "global" || res.Source != SourcePath || !res.KeyBound {
-		t.Errorf("路径+密钥+显式同域: %+v, %v", res, err)
+	// 绑定密钥后即使显式值非法也忽略，不报错。
+	res, err = ResolveEntry(EntryInput{KeyRealm: "global", ExplicitRealm: "mars"})
+	if err != nil || res.Realm != "global" || res.Source != SourceKeyBinding {
+		t.Errorf("绑定密钥忽略非法显式声明: %+v, %v", res, err)
 	}
 	res, err = ResolveEntry(EntryInput{KeyRealm: "global", ExplicitRealm: "global", DefaultRealm: "cn"})
 	if err != nil || res.Realm != "global" || res.Source != SourceKeyBinding || !res.KeyBound {
@@ -208,8 +180,8 @@ func TestResolveEntryPrecedence(t *testing.T) {
 		t.Errorf("密钥绑定单独: %+v, %v", res, err)
 	}
 	res, err = ResolveEntry(EntryInput{ExplicitRealm: "intl", DefaultRealm: "cn"})
-	if err != nil || res.Realm != "global" || res.Source != SourceExplicit || res.KeyBound {
-		t.Errorf("显式声明次之: %+v, %v", res, err)
+	if err != nil || res.Realm != "global" || res.Source != SourceExplicit || res.KeyBound || !res.Explicit() {
+		t.Errorf("未绑定密钥时显式声明次之: %+v, %v", res, err)
 	}
 	res, err = ResolveEntry(EntryInput{DefaultRealm: "global"})
 	if err != nil || res.Realm != "global" || res.Source != SourceDefault || res.Explicit() {
@@ -222,64 +194,40 @@ func TestResolveEntryPrecedence(t *testing.T) {
 }
 
 func TestResolveEntryConflicts(t *testing.T) {
-	cases := []struct {
-		name string
-		in   EntryInput
-	}{
-		{"path-vs-key", EntryInput{PathRealm: "cn", KeyRealm: "global"}},
-		{"path-vs-explicit", EntryInput{PathRealm: "cn", ExplicitRealm: "global"}},
-		{"key-vs-explicit", EntryInput{KeyRealm: "cn", ExplicitRealm: "global"}},
-		{"key-vs-explicit-intl", EntryInput{KeyRealm: "global", ExplicitRealm: "cn"}},
-	}
-	for _, tc := range cases {
-		if _, err := ResolveEntry(tc.in); !errors.Is(err, ErrEntryConflict) {
-			t.Errorf("%s: err = %v, want ErrEntryConflict", tc.name, err)
-		}
-	}
 	if _, err := ResolveEntry(EntryInput{KeyRealm: "us"}); !errors.Is(err, ErrInvalidRealm) {
 		t.Errorf("非法密钥域 err = %v, want ErrInvalidRealm", err)
+	}
+	if _, err := ResolveEntry(EntryInput{ExplicitRealm: "us"}); !errors.Is(err, ErrInvalidRealm) {
+		t.Errorf("非法显式域 err = %v, want ErrInvalidRealm", err)
 	}
 	if _, err := ResolveEntry(EntryInput{DefaultRealm: "us"}); !errors.Is(err, ErrInvalidRealm) {
 		t.Errorf("非法默认域 err = %v, want ErrInvalidRealm", err)
 	}
-	// intl 与 global 不冲突
-	if _, err := ResolveEntry(EntryInput{PathRealm: "intl", KeyRealm: "global", ExplicitRealm: "intl"}); err != nil {
+	// intl 与 global 同域不冲突
+	if _, err := ResolveEntry(EntryInput{KeyRealm: "global", ExplicitRealm: "intl"}); err != nil {
 		t.Errorf("intl/global 同域不应冲突: %v", err)
 	}
 }
 
 func TestResolveModelName(t *testing.T) {
 	// 裸名直接沿用入口域
-	res, err := ResolveModelName("global", "glm-5.3", false)
-	if err != nil || res.Realm != "global" || res.Bare != "glm-5.3" || res.Legacy {
+	res, err := ResolveModelName("global", "glm-5.3")
+	if err != nil || res.Realm != "global" || res.Bare != "glm-5.3" {
 		t.Errorf("bare = %+v, %v", res, err)
 	}
-	// 冒号不是合法前缀：整串当作模型名
-	res, err = ResolveModelName("global", "vendor:model", false)
-	if err != nil || res.Realm != "global" || res.Bare != "vendor:model" || res.Legacy {
+	// 冒号不是合法域前缀：整串当作模型名
+	res, err = ResolveModelName("global", "vendor:model")
+	if err != nil || res.Realm != "global" || res.Bare != "vendor:model" {
 		t.Errorf("vendor colon = %+v, %v", res, err)
 	}
-	// 同域旧前缀：剥离并标记 legacy
-	res, err = ResolveModelName("cn", "cn:glm-5.3", false)
-	if err != nil || res.Realm != "cn" || res.Bare != "glm-5.3" || !res.Legacy || res.LegacyReroute {
-		t.Errorf("same prefix = %+v, %v", res, err)
-	}
-	// intl 前缀归一化为 global
-	res, err = ResolveModelName("global", "intl:gpt-5.4", false)
-	if err != nil || res.Realm != "global" || res.Bare != "gpt-5.4" || !res.Legacy {
-		t.Errorf("intl prefix = %+v, %v", res, err)
-	}
-	// 跨域且禁止改道：报错
-	if _, err := ResolveModelName("global", "cn:glm-5.3", false); !errors.Is(err, ErrRealmMismatch) {
-		t.Errorf("cross disallowed err = %v, want ErrRealmMismatch", err)
-	}
-	// 跨域兼容改道：按前缀域走
-	res, err = ResolveModelName("global", "cn:glm-5.3", true)
-	if err != nil || res.Realm != "cn" || res.Bare != "glm-5.3" || !res.Legacy || !res.LegacyReroute {
-		t.Errorf("cross allowed = %+v, %v", res, err)
+	// 旧域前缀已彻底移除：无论同域/跨域/别名都返回 legacy_model_prefix_removed。
+	for _, model := range []string{"cn:glm-5.3", "global:glm-5.3", "intl:gpt-5.4"} {
+		if _, err := ResolveModelName("global", model); !errors.Is(err, ErrLegacyModelPrefixRemoved) {
+			t.Errorf("旧前缀 %q err = %v, want ErrLegacyModelPrefixRemoved", model, err)
+		}
 	}
 	// 非法入口域
-	if _, err := ResolveModelName("us", "x", false); !errors.Is(err, ErrInvalidRealm) {
+	if _, err := ResolveModelName("us", "x"); !errors.Is(err, ErrInvalidRealm) {
 		t.Errorf("bad entry err = %v, want ErrInvalidRealm", err)
 	}
 }

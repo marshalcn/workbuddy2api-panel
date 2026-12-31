@@ -31,7 +31,7 @@ func TestPoolBusyWhenAllInFlight(t *testing.T) {
 
 	up := newFakeUpstream(t, func(string) (int, string, bool) { return 200, sseOK, true })
 	h := NewHandler(Config{Pool: p, Upstream: up})
-	rec := doChatReq(t, h, `{"model":"cn:deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	rec := doChatReq(t, h, `{"model":"deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	if rec.Code != 429 {
 		t.Fatalf("全池在途占满应回 429 pool_busy，得到 %d：%s", rec.Code, rec.Body.String())

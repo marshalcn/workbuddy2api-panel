@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,27 +112,25 @@ func TestCapacityHonorsRealmAliasesAndHiddenModels(t *testing.T) {
 	p.SetModelOff("cn-account", "gpt-4", "")
 	h := NewHandler(Config{Pool: p, APIKey: "secret", ModelsAliases: []string{"cn:alias=global:gpt-4"}, ModelsHidden: []string{"cn:hidden"}})
 	for _, tc := range []struct {
-		model string
-		want  int
+		model, realm string
+		want         int
 	}{
-		{"cn:gpt-4", 0},
-		{"global:gpt-4", 1},
-		{"alias", 1},
-		{"cn:hidden", 0},
+		{"gpt-4", "cn", 0},
+		{"gpt-4", "global", 1},
+		{"alias", "cn", 1}, // 跨域别名在 cn 被忽略，按裸名 alias 查询容量
+		{"hidden", "cn", 0},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/capacity?model="+tc.model, nil)
 		req.Header.Set("Authorization", "Bearer secret")
-		if strings.HasPrefix(tc.model, "global:") {
-			req.Header.Set("X-Realm", "global")
-		}
+		req.Header.Set("X-Realm", tc.realm)
 		h.ServeHTTP(rec, req)
 		var got map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
 		if rec.Code != 200 || got["model_available_accounts"] != float64(tc.want) || got["available_accounts"] != float64(2) {
-			t.Fatalf("model=%s status=%d body=%s", tc.model, rec.Code, rec.Body)
+			t.Fatalf("model=%s realm=%s status=%d body=%s", tc.model, tc.realm, rec.Code, rec.Body)
 		}
 	}
 }
