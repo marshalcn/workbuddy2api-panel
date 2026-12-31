@@ -45,13 +45,14 @@ func TestConfigExampleIsValid(t *testing.T) {
 	}
 	// 入口化 gateway 节（#19/#20）：字段与说明都必须在示例里可见；默认值保持
 	// default_realm=cn、api_keys 为空、回退关闭；旧模型前缀兼容字段已移除。
-	if c.Gateway.DefaultRealm != "cn" || c.Gateway.APIKeys == nil ||
+	if c.Gateway.DefaultRealm != "cn" || c.Gateway.AdminRealm != "" || c.Gateway.APIKeys == nil ||
 		c.Gateway.RealmFallbackEnabled {
 		t.Errorf("gateway 示例默认值不符: %+v", c.Gateway)
 	}
 	rawStr := string(raw)
 	for _, k := range []string{
-		`"_default_realm_comment"`, `"_api_keys_comment"`, `"_api_keys_example"`,
+		`"_default_realm_comment"`, `"_admin_realm_comment"`, `"admin_realm"`, `"default_realm"`,
+		`"_api_keys_comment"`, `"_api_keys_example"`,
 		`"_realm_fallback_enabled_comment"`,
 		`"realm_fallback_enabled"`, `"api_keys"`,
 	} {
