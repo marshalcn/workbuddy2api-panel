@@ -1080,7 +1080,7 @@ function renderAccounts(list) {
         // 无个人成长体系的账号（企业版 / 静态 API Key）不渲染「签到」「任务」：前者
         // 上游 400「企业账号不支持该操作」，后者 403 growth-only；只留「额度」，点它走
         // /balance，额度由 upstream 的企业口径端点（get-enterprise-user-usage）填充。
-        // 八个动作按固定槽位输出，缺位留空 span —— CSS 用 grid 固定列宽，逐行对齐。
+        // 九个动作按固定槽位输出，缺位留空 span —— CSS 用 grid 固定列宽，逐行对齐。
         // 「探活」单独占一槽（仅封禁态渲染）：它与「解冻」是两个独立动作，若挤在同一
         // 槽里输出两个按钮，冻结行的列数就与其它行不同，整列又会错位。
         (personal ?
@@ -1088,6 +1088,7 @@ function renderAccounts(list) {
         '<button class="xs ghost" data-a="balance" data-u="' + esc(s.uid) + '"' + (s.enterprise ? ' title="刷新企业版已分配额度（上游 get-enterprise-user-usage）"' : '') + '>' + (s.enterprise ? '额度' : '余额') + '</button>',
         (personal ?
           '<button class="xs ghost" data-a="tasks" data-u="' + esc(s.uid) + '">任务</button>' : ''),
+        '<button class="xs ghost" data-a="test" data-u="' + esc(s.uid) + '" title="用指定模型发一条最小对话（默认 hi），只做诊断、不改账号池状态">测试连接</button>',
         (frozen ? '<button class="xs ghost" data-a="probe_ban" data-u="' + esc(s.uid) + '" title="只读探测上游是否已解封：不 revive、不参与选号、不改任何状态">探活</button>'
                 : (anyFrozen ? '' : null)),
         (frozen ? '<button class="xs primary" data-a="revive" data-u="' + esc(s.uid) + '">解冻</button>'
@@ -1509,6 +1510,107 @@ function renderRealmCreditTile(valId, metaId, expId, info) {
   }
 }
 
+let accTestUID = '';
+let accTestRunning = false;
+function accTestSetResult(html) {
+  const box = $('accTestResult');
+  if (!box) return;
+  box.hidden = !html;
+  box.innerHTML = html || '';
+}
+async function openAccTest(uid) {
+  const s = (lastAccountsList || []).find(x => String(x.uid) === String(uid)) || accountOf(uid) || null;
+  accTestUID = String(uid || '');
+  accTestRunning = false;
+  const who = $('accTestWho');
+  if (who) {
+    const name = remarkText(accTestUID, (s && s.nickname) || accTestUID.slice(0, 8));
+    const realm = s && s.realm === 'global' ? '国际版 Global' : '国内版 CN';
+    who.textContent = name + ' · ' + realm + ' · ' + accTestUID;
+  }
+  const msg = $('accTestMessage'); if (msg) msg.value = 'hi';
+  const manual = $('accTestModelManual'); if (manual) manual.value = '';
+  const sel = $('accTestModel');
+  if (sel) sel.innerHTML = '<option value="">读取模型目录中…</option>';
+  const hint = $('accTestModelHint');
+  if (hint) hint.textContent = '从该账号所属域的对话模型目录读取；默认优先选该账号最近使用的模型。';
+  accTestSetResult('');
+  const veil = $('accTestVeil'); if (veil) veil.classList.add('on');
+  const btn = $('btnAccTestRun'); if (btn) { btn.disabled = true; btn.textContent = '开始测试'; }
+  const realm = s && s.realm === 'global' ? 'global' : 'cn';
+  try {
+    const d = await api('models?realm=' + encodeURIComponent(realm));
+    if (accTestUID !== String(uid || '')) return;
+    const models = (d.models || []).map(mdNormalizeModel).filter(m => !m.image_generation && !m.video_generation);
+    if (!models.length) {
+      if (sel) sel.innerHTML = '<option value="">目录为空</option>';
+      if (hint) hint.textContent = '该域目录未返回可用对话模型；可在下方手动输入模型名测试。';
+    } else {
+      if (sel) sel.innerHTML = models.map(m => '<option value="' + esc(m.id) + '">' +
+        esc(m.id + (m.name && m.name !== m.id ? ' · ' + m.name : '')) + '</option>').join('');
+      const last = String(((s && s.token_usage && s.token_usage.last_model) || '')).replace(/^(cn|global):/, '');
+      const hit = models.find(m => m.id === last);
+      if (sel) sel.value = hit ? hit.id : models[0].id;
+      if (hint) hint.textContent = hit ? '默认选中该账号最近使用的模型：' + hit.id : '默认选中目录第一个模型。';
+    }
+  } catch (e) {
+    if (accTestUID !== String(uid || '')) return;
+    if (sel) sel.innerHTML = '<option value="">目录读取失败</option>';
+    if (hint) hint.textContent = '读取模型目录失败：' + (e.message || e) + '；可手动输入模型名测试。';
+  } finally {
+    if (accTestUID === String(uid || '') && btn) btn.disabled = false;
+  }
+}
+function closeAccTest() {
+  if (accTestRunning) return;
+  const veil = $('accTestVeil'); if (veil) veil.classList.remove('on');
+}
+async function runAccTest() {
+  if (accTestRunning) return;
+  const uid = accTestUID;
+  if (!uid) return;
+  const manual = (($('accTestModelManual') || {}).value || '').trim();
+  const selected = (($('accTestModel') || {}).value || '').trim();
+  const model = manual || selected;
+  if (!model) { accTestSetResult('<span style="color:var(--err)">请选择或手动输入测试模型</span>'); return; }
+  const message = ((($('accTestMessage') || {}).value || '').trim()) || 'hi';
+  const btn = $('btnAccTestRun');
+  accTestRunning = true;
+  if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
+  accTestSetResult('<span class="dots">正在向 ' + esc(model) + ' 发送 ' + esc(message) + '…</span>');
+  try {
+    const r = await api('accounts/' + encodeURIComponent(uid) + '/response_test', {
+      method: 'POST', body: JSON.stringify({ model, message }),
+    });
+    if (accTestUID !== uid) return;
+    const bits = [];
+    if (r.bare) bits.push('模型 ' + r.bare);
+    if (r.elapsed_ms != null) bits.push((r.elapsed_ms / 1000).toFixed(1) + 's');
+    if (r.reset_at) bits.push('重置 ' + fmtLocalDateTime(r.reset_at));
+    if (r.realm_mismatch) bits.push('号在' + (r.account_realm === 'global' ? '国际站' : '国内站'));
+    const head = r.ok ? '✓ 响应正常' : (r.limited ? '⏳ 额度满' : '✗ 响应失败');
+    let html = '<div style="color:' + (r.ok ? 'var(--ok)' : 'var(--err)') + '"><b>' + esc(head) + '</b>' +
+      (bits.length ? ' · ' + esc(bits.join(' · ')) : '') + '</div>';
+    if (r.ok && r.reply) html += '<div style="margin-top:6px;color:var(--ink)">回复：' + esc(r.reply) + '</div>';
+    if (!r.ok && r.detail) html += '<div style="margin-top:6px;color:var(--ink-2)">' + esc(r.detail) + '</div>';
+    accTestSetResult(html);
+    toast(r.ok ? '账号响应正常：' + model : '账号响应测试失败：' + model, r.ok ? 'ok' : 'err');
+  } catch (e) {
+    if (accTestUID === uid) {
+      accTestSetResult('<div style="color:var(--err)"><b>✗ 请求失败</b></div>' +
+        '<div style="margin-top:6px;color:var(--ink-2)">' + esc(e.message || String(e)) + '</div>');
+    }
+  } finally {
+    accTestRunning = false;
+    if (btn) { btn.disabled = false; btn.textContent = '开始测试'; }
+  }
+}
+if ($('btnAccTestClose')) $('btnAccTestClose').onclick = closeAccTest;
+if ($('btnAccTestRun')) $('btnAccTestRun').onclick = runAccTest;
+if ($('accTestVeil') && typeof $('accTestVeil').addEventListener === 'function') {
+  $('accTestVeil').addEventListener('click', ev => { if (ev.target === $('accTestVeil')) closeAccTest(); });
+}
+
 $('accBody').addEventListener('click', async ev => {
   // 勾选只翻转集合，不发请求；重画一遍让行高亮、表头全选态与选择条都跟着集合走。
   const box = ev.target.closest('input[data-acc-sel]');
@@ -1523,6 +1625,7 @@ $('accBody').addEventListener('click', async ev => {
   // 行内「备注」打开编辑器（备注 / 分组都存服务端，保存时才提交改动行）：提前返回，
   // 跳过下面的 disable 与 confirm。
   if (a === 'remark') { openRemarks(u); return; }
+  if (a === 'test') { openAccTest(u); return; }
   if (a === 'remove' && !confirm('移除账号将删除池状态与 auths/ 下的凭证文件，且不可恢复。确认移除？')) return;
   if (a === 'disable' && !confirm('禁用后该账号不再参与选号（保号任务默认也跳过），需手动解冻才能恢复。若只是想临时让位、仍要保号，请改用「暂停选号」。确认禁用？')) return;
   b.disabled = true;
