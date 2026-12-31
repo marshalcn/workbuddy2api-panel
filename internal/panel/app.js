@@ -17,6 +17,22 @@ function prefSet(k, v) {
     localStorage.setItem(LS_PREF, JSON.stringify(m));
   } catch (e) { /* 偏好丢失可接受 */ }
 }
+/* 视图级 UI 状态（UI-09）：与单值偏好分开，键前缀 wb2api.ui.<scope>（存对象）。
+   隐私模式/配额满时读失败退回默认值，不影响功能。 */
+function uiStateGet(scope, key, dflt) {
+  try {
+    const raw = JSON.parse(localStorage.getItem('wb2api.ui.' + scope) || '{}');
+    return raw && Object.prototype.hasOwnProperty.call(raw, key) ? raw[key] : dflt;
+  } catch (e) { return dflt; }
+}
+function uiStateSet(scope, key, val) {
+  try {
+    const k = 'wb2api.ui.' + scope;
+    const raw = JSON.parse(localStorage.getItem(k) || '{}') || {};
+    if (val === undefined || val === null) delete raw[key]; else raw[key] = val;
+    localStorage.setItem(k, JSON.stringify(raw));
+  } catch (e) { /* 隐私模式：状态只留本次会话 */ }
+}
 let remarksCache = null;
 let proxyData = null, proxyPage = 1, proxyLoading = false, proxyEditID = null, proxySettingsDirty = false, proxyRegion = '';
 let theme = localStorage.getItem(LS_THEME) || 'auto';   // auto | light | dark
@@ -268,6 +284,95 @@ if (navCollapseBtn) {
     setNavCollapsed(!navCollapsed());
   };
 }
+
+/* ── 导航扩展（UI-08）：分组折叠 / 搜索 / 收起态标签 / `/` 聚焦 ───────────
+   与上面的收起逻辑分开：这里只改「链接与分组标题的可见性」。分组折叠状态存
+   wb2api.ui.nav，搜索是临时的（清空即恢复按分组状态显示）。 */
+function navGroupState() {
+  try { return JSON.parse(localStorage.getItem('wb2api.ui.nav') || '{}') || {}; } catch (e) { return {}; }
+}
+function navGroupSet(key, open) {
+  const st = navGroupState();
+  if (open) delete st[key]; else st[key] = 0;
+  try { localStorage.setItem('wb2api.ui.nav', JSON.stringify(st)); } catch (e) { /* 隐私模式忽略 */ }
+}
+function navApplyGroups() {
+  if (typeof document.querySelectorAll !== 'function') return;
+  const st = navGroupState();
+  const isOpen = k => !(st[k] === 0 || st[k] === false || String(st[k]) === '0');
+  const qEl = $('navQ');
+  const q = qEl && qEl.value ? qEl.value.trim().toLowerCase() : '';
+  let visible = 0;
+  const visibleByKey = {};
+  Array.prototype.slice.call(document.querySelectorAll('.nav a[data-view]')).forEach(a => {
+    const key = a.dataset.navsec || '';
+    const hay = ((a.dataset.view || '') + ' ' + (a.getAttribute('title') || '') + ' ' + (a.textContent || '')).toLowerCase();
+    const match = !q || hay.indexOf(q) !== -1;
+    const show = match && (q ? true : isOpen(key));
+    const li = a.parentElement;
+    if (li) li.hidden = !show;
+    if (show) { visible++; visibleByKey[key] = true; }
+  });
+  Array.prototype.slice.call(document.querySelectorAll('.nav .nav-sec-btn')).forEach(b => {
+    const key = b.dataset.navsec || '';
+    b.setAttribute('aria-expanded', String(isOpen(key)));
+    const secLi = b.parentElement;
+    if (secLi) secLi.hidden = q ? !visibleByKey[key] : false;
+  });
+  const emptyEl = $('navEmpty');
+  if (emptyEl) emptyEl.hidden = !q || visible > 0;
+}
+function initNavExtras() {
+  try {
+    if (!navEl || typeof document.querySelectorAll !== 'function') return;
+    Array.prototype.slice.call(document.querySelectorAll('.nav .nav-sec-btn')).forEach(b => {
+      b.addEventListener('click', () => {
+        const key = b.dataset.navsec || '';
+        navGroupSet(key, b.getAttribute('aria-expanded') === 'false');
+        navApplyGroups();
+      });
+    });
+    const qEl = $('navQ');
+    if (qEl) {
+      qEl.addEventListener('input', navApplyGroups);
+      qEl.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { qEl.value = ''; navApplyGroups(); qEl.blur(); }
+        if (e.key === 'Enter') {
+          const first = Array.prototype.filter.call(document.querySelectorAll('.nav a[data-view]'), a => a.parentElement && !a.parentElement.hidden)[0];
+          if (first) first.click();
+        }
+      });
+    }
+    /* 收起态标签：.nav a 有 overflow:hidden（测试钉住），伪元素做不出浮出效果，
+       用定位在 body 上的 #navTip。title 原样保留（读屏 + nav_collapse 测试要求）。 */
+    Array.prototype.slice.call(document.querySelectorAll('.nav a[data-view]')).forEach(a => {
+      a.addEventListener('mouseenter', () => {
+        if (!document.documentElement.classList.contains('nav-collapsed')) return;
+        const tipEl = $('navTip');
+        if (!tipEl) return;
+        tipEl.textContent = a.getAttribute('title') || (a.textContent || '').trim();
+        const r = a.getBoundingClientRect ? a.getBoundingClientRect() : null;
+        if (r) { tipEl.style.left = (r.right + 10) + 'px'; tipEl.style.top = (r.top + r.height / 2) + 'px'; tipEl.style.transform = 'translateY(-50%)'; }
+        tipEl.classList.add('show');
+      });
+      a.addEventListener('mouseleave', () => { const t = $('navTip'); if (t) t.classList.remove('show'); });
+    });
+    /* `/` 聚焦导航搜索（输入框内不劫持；有弹窗时不劫持） */
+    addEventListener('keydown', e => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+      if (typeof topVeil === 'function' && topVeil()) return;
+      const el = $('navQ');
+      if (!el || !el.focus) return;
+      e.preventDefault();
+      el.focus();
+    });
+    navApplyGroups();
+  } catch (e) { /* 无完整 DOM 的环境（单测桩）忽略 */ }
+}
+initNavExtras();
 /* 首屏类名由 theme.js 先加；这里同步按钮文案与存储兜底（theme.js 缓存/存储异常也一致）。 */
 (function initNavCollapsed() {
   let stored = false;
@@ -907,7 +1012,51 @@ $('btnLogout').onclick = async () => {
 
 /* ── 路由 ─────────────────────────────────────────────────────────── */
 const TITLES = { accounts: '账号池', proxies: '代理池', usage: '用量', packages: '积分构成', balhist: '余额趋势', quotascan: '额度扫描', taskscenter: '任务中心', models: '模型与档位', agents: '客户端接入', config: '配置', events: '运行日志', logs: '运行日志', modelrules: '模型规则', modellimits: '模型限流映射' };
+/* 路由（UI-09）：hash 形如 #logs 或 #logs?tab=errors；导航点击 pushState（浏览器后退可回），
+   首屏与 popstate 解析 hash 进入。history 方法都带能力探测（测试桩只有 replaceState）。 */
+let lastAppliedHash = '';
+function historyPush(url) {
+  try {
+    if (typeof history !== 'undefined' && history && typeof history.pushState === 'function') history.pushState(null, '', url);
+    else historyReplace(url);
+  } catch (e) { /* file:// 等环境忽略 */ }
+}
+function historyReplace(url) {
+  try {
+    if (typeof history !== 'undefined' && history && typeof history.replaceState === 'function') history.replaceState(null, '', url);
+  } catch (e) { /* 忽略 */ }
+}
+function parseHashRoute(raw) {
+  const h = String(raw || '').replace(/^#/, '');
+  const qi = h.indexOf('?');
+  const name = qi === -1 ? h : h.slice(0, qi);
+  const params = {};
+  if (qi !== -1) {
+    h.slice(qi + 1).split('&').forEach(kv => {
+      if (!kv) return;
+      const i = kv.indexOf('=');
+      const k = decodeURIComponent(i === -1 ? kv : kv.slice(0, i));
+      params[k] = i === -1 ? '' : decodeURIComponent(kv.slice(i + 1));
+    });
+  }
+  return { name: name, params: params };
+}
+function applyRoute(raw, opts) {
+  const hash = String(raw || '');
+  lastAppliedHash = hash;
+  const r = parseHashRoute(hash);
+  let v = r.name;
+  if (v === 'events') { v = 'logs'; r.params.tab = r.params.tab || 'events'; }
+  if (!(v in TITLES)) v = 'accounts';
+  if (v === 'logs' && r.params.tab && typeof setLogTab === 'function') setLogTab(r.params.tab, false);
+  go(v, opts || {});
+}
 function go(v) {
+  const opts = arguments[1] || {};
+  if (opts.push) {
+    lastAppliedHash = '#' + v;
+    historyPush((location.search || '') + '#' + v);
+  }
   if (typeof entrySyncRealmFilterState === 'function') entrySyncRealmFilterState();
   if (v === 'events') {
     v = 'logs';
@@ -945,7 +1094,17 @@ function go(v) {
     }
   }
 }
-document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.view); history.replaceState(null, '', (location.search || '') + '#' + a.dataset.view); });
+document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.view, { push: true }); });
+/* 后退/前进：popstate 与 hashchange 都会来，applyRoute 内用 lastAppliedHash 去重。 */
+function onRouteHistoryChange() {
+  const h = location.hash || '#accounts';
+  if (h === lastAppliedHash) return;
+  applyRoute(h, {});
+}
+try {
+  addEventListener('popstate', onRouteHistoryChange);
+  addEventListener('hashchange', onRouteHistoryChange);
+} catch (e) { /* 无事件环境忽略 */ }
 /* 首次进入延到本轮脚本求值之后再 go()。
    原因：go() 会同步触发视图的数据加载（loadUsage/loadLogs/loadPackages…），而这些
    函数读到的模块级 let/const（usageRateWarmAt、PK_* 等）在文件后半段才初始化——
@@ -953,8 +1112,7 @@ document.querySelectorAll('.nav a').forEach(a => a.onclick = e => { e.preventDef
    initialization"），表现为该页永远显示"读取失败"，而点导航进去一切正常。
    延迟 0ms 让整份脚本先求值完，是修这一类问题最省事也最不容易再犯的办法。 */
 setTimeout(() => {
-  const hash = (location.hash || '#accounts').slice(1);
-  go(hash in TITLES ? hash : 'accounts');
+  applyRoute(location.hash || '#accounts', {});
 }, 0);
 
 /* ── 账号池 ───────────────────────────────────────────────────────── */
@@ -1562,7 +1720,16 @@ async function loadOverview(quiet) {
       toast('发现新版本 v' + d.update.latest_version, 'ok');
     }
     $('navRedis').textContent = d.redis_mode === 'upstash' ? 'Redis 镜像' : '本地内存';
-    $('navState').textContent = d.healthy > 0 ? '服务正常' : (d.total ? '无可用账号' : '待添加账号');
+    /* 只在文案变化时写 textContent：这行带 role=status aria-live=polite，每 5s 重写
+       同一串会让读屏反复播报。 */
+    const navText = d.healthy > 0 ? '服务正常' : (d.total ? '无可用账号' : '待添加账号');
+    if ($('navState').textContent !== navText) $('navState').textContent = navText;
+    if ($('freshMeta')) {
+      const ft = new Date();
+      const hhmmss = String(ft.getHours()).padStart(2, '0') + ':' + String(ft.getMinutes()).padStart(2, '0') + ':' + String(ft.getSeconds()).padStart(2, '0');
+      $('freshMeta').textContent = '数据 ' + hhmmss;
+      $('freshMeta').title = '最近一次概览数据刷新时间 ' + hhmmss;
+    }
     const p = $('navPulse');
     p.className = 'pulse' + (d.healthy > 0 ? '' : (d.total ? ' warn' : ' bad'));
     if (typeof navSigTitle === 'function') navSigTitle();
@@ -2797,7 +2964,13 @@ function setLogTab(tab, reload = true) {
 }
 if ($('logTabs')) $('logTabs').addEventListener('click', ev => {
   const b = ev.target.closest('button[data-ltab]');
-  if (b) setLogTab(b.dataset.ltab, true);
+  if (!b) return;
+  setLogTab(b.dataset.ltab, true);
+  if (view === 'logs') {
+    const h = '#logs' + (b.dataset.ltab === 'events' ? '' : '?tab=' + b.dataset.ltab);
+    lastAppliedHash = h;
+    historyReplace((location.search || '') + h);
+  }
 });
 // logLevel 日志行的颜色级别。先抹掉「空赋值」字段再判：
 // `claim_error=""`（值为空 = 这一项没有错误）里带 error 字样，裸匹配会把成功的任务行

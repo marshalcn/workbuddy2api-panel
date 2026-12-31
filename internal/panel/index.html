@@ -204,11 +204,36 @@ body::before {
 
 .nav ul { list-style: none; padding: 10px 10px 12px; flex: 1; overflow-y: auto; overflow-x: hidden; }
 .nav .nav-sec {
-  padding: 12px 10px 5px; font-size: 10.5px; font-weight: 650;
+  padding: 0; font-size: 10.5px; font-weight: 650;
   letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3);
   white-space: nowrap; overflow: hidden;
 }
-.nav .nav-sec:first-child { padding-top: 2px; }
+.nav .nav-sec-btn {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 12px 10px 5px; border: 0; background: transparent; border-radius: 0;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+  text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden;
+}
+.nav .nav-sec-btn:hover:not(:disabled) { color: var(--ink-2); background: transparent; border: 0; }
+.nav .nav-sec-btn .chev { width: 10px; height: 10px; margin-left: auto; flex: none; transition: transform .16s ease; }
+.nav .nav-sec-btn[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+.nav .nav-sec:first-child .nav-sec-btn { padding-top: 2px; }
+/* 导航搜索（/ 聚焦）；收起态隐藏 */
+.nav-q {
+  width: 100%; height: 28px; margin-top: 2px; padding: 0 9px; font-size: 12px;
+  border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line-soft); color: var(--ink);
+}
+.nav-q::-webkit-search-cancel-button { cursor: pointer; }
+.nav-empty { padding: 10px; font-size: 12px; color: var(--ink-3); }
+html.nav-collapsed .nav-q, html.nav-collapsed .nav-empty { display: none; }
+/* 收起态的图标标签（JS 定位，title 仍保留给读屏/测试） */
+#navTip {
+  position: fixed; z-index: var(--z-tip); pointer-events: none; white-space: nowrap;
+  padding: 5px 9px; border-radius: var(--r-sm); font-size: 12px;
+  background: var(--glass-raise); color: var(--ink); border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow-float); opacity: 0; transition: opacity .12s ease;
+}
+#navTip.show { opacity: 1; }
 .nav a {
   position: relative; display: flex; align-items: center; gap: 10px;
   padding: 7.5px 11px; margin-bottom: 2px;
@@ -277,6 +302,7 @@ body::before {
     font-size: 0; line-height: 0; letter-spacing: 0; background: var(--line-soft);
   }
   html.nav-collapsed .nav .nav-sec:first-child { margin-top: 2px; }
+  html.nav-collapsed .nav .nav-sec-btn { display: none; }
   html.nav-collapsed .nav a {
     justify-content: center; gap: 0; padding: 9px 0; font-size: 0;
   }
@@ -856,8 +882,14 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   table.acc { display: block; overflow-x: auto; white-space: nowrap; }
   .chips { display: flex; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
   .chips .chip { flex: none; }
-  button.xs { height: auto; padding: 6px 12px; }
+  button.xs { height: auto; min-height: 36px; padding: 6px 12px; }
   .chips .chip { padding: 5px 12px; }
+  /* 触控目标 ≥44px：视觉尺寸不放大，用 ::after 外扩命中区（间距 8px，最多 -4px） */
+  button.xs, .chips .chip, .tst-x, .tst-act, .acts button { position: relative; }
+  button.xs::after, .chips .chip::after, .tst-x::after, .tst-act::after { content: ''; position: absolute; inset: -4px; }
+  .acts button::after { content: ''; position: absolute; inset: -3px; }
+  .topbar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dlg { padding-bottom: env(safe-area-inset-bottom); }
   input, select, textarea { font-size: 16px; }
   .veil.on { align-items: flex-end; padding: 0; }
   .dlg { width: 100% !important; max-width: 100% !important; max-height: 92vh; border-radius: 16px 16px 0 0; }
@@ -1772,53 +1804,55 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         <div class="sub" id="navSub">v-</div>
         <button type="button" class="version-update" id="navUpdate" hidden>有更新</button>
       </div>
+      <input type="search" class="nav-q" id="navQ" placeholder="搜索入口  /" aria-label="搜索导航入口" autocomplete="off" spellcheck="false">
     </div>
     <ul>
-      <li class="nav-sec">概览与资源</li>
-      <li><a href="#accounts" data-view="accounts" class="on" title="账号池">
+      <li class="nav-sec"><button type="button" class="nav-sec-btn" data-navsec="res" aria-expanded="true">概览与资源<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></li>
+      <li><a href="#accounts" data-view="accounts" data-navsec="res" class="on" title="账号池">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.6"/><path d="M2.8 13.5c.6-2.6 2.7-4 5.2-4s4.6 1.4 5.2 4"/></svg>
         账号池</a></li>
-      <li><a href="#usage" data-view="usage" title="用量">
+      <li><a href="#usage" data-view="usage" data-navsec="res" title="用量">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 13.5h12"/><path d="M4.5 13.5V8.2M8 13.5V3.5M11.5 13.5v-3"/></svg>
         用量</a></li>
-      <li><a href="#packages" data-view="packages" title="积分构成">
+      <li><a href="#packages" data-view="packages" data-navsec="res" title="积分构成">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.2 5.4 8 2.5l5.8 2.9v5.2L8 13.5l-5.8-2.9z"/><path d="M2.2 5.4 8 8.3l5.8-2.9M8 8.3v5.2"/></svg>
         积分构成</a></li>
-      <li><a href="#balhist" data-view="balhist" title="余额趋势">
+      <li><a href="#balhist" data-view="balhist" data-navsec="res" title="余额趋势">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 11.5 6 8l3 2.2 4.5-5.7"/><path d="M2.5 13.5h11"/></svg>
         余额趋势</a></li>
-      <li><a href="#taskscenter" data-view="taskscenter" title="任务中心">
+      <li><a href="#taskscenter" data-view="taskscenter" data-navsec="res" title="任务中心">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 8.2 7.2 9.9l3.3-3.6"/></svg>
         任务中心</a></li>
-      <li class="nav-sec">模型与路由</li>
-      <li><a href="#models" data-view="models" title="模型与档位">
+      <li class="nav-sec"><button type="button" class="nav-sec-btn" data-navsec="model" aria-expanded="true">模型与路由<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></li>
+      <li><a href="#models" data-view="models" data-navsec="model" title="模型与档位">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><path d="M9.5 11.5h4M11.5 9.5v4"/></svg>
         模型与档位</a></li>
-      <li><a href="#modelrules" data-view="modelrules" title="模型规则">
+      <li><a href="#modelrules" data-view="modelrules" data-navsec="model" title="模型规则">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.9 13 4v4.3c0 3-2 5.6-5 6.4-3-.8-5-3.4-5-6.4V4z"/><path d="M5.7 8.1 7.3 9.7l3-3.2"/></svg>
         模型规则</a></li>
-      <li><a href="#modellimits" data-view="modellimits" title="模型限流映射">
+      <li><a href="#modellimits" data-view="modellimits" data-navsec="model" title="模型限流映射">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5h11M2.5 10.5h11"/><circle cx="5.5" cy="5.5" r="1.9"/><circle cx="10.5" cy="10.5" r="1.9"/></svg>
         模型限流映射</a></li>
-      <li><a href="#quotascan" data-view="quotascan" title="额度扫描">
+      <li><a href="#quotascan" data-view="quotascan" data-navsec="model" title="额度扫描">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.6V8l2.6 1.6"/></svg>
         额度扫描</a></li>
-      <li><a href="#proxies" data-view="proxies" title="代理池">
+      <li><a href="#proxies" data-view="proxies" data-navsec="model" title="代理池">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-4h14v4M12 12V8"/></svg>
         代理池</a></li>
-      <li class="nav-sec">监控与配置</li>
-      <li><a href="#logs" data-view="logs" title="运行日志">
+      <li class="nav-sec"><button type="button" class="nav-sec-btn" data-navsec="ops" aria-expanded="true">监控与配置<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></li>
+      <li><a href="#logs" data-view="logs" data-navsec="ops" title="运行日志">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2.5"/><path d="M5 5.5h6M5 8h6M5 10.5h3.5"/></svg>
         运行日志</a></li>
-      <li><a href="#agents" data-view="agents" title="客户端接入">
+      <li><a href="#agents" data-view="agents" data-navsec="ops" title="客户端接入">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="4.6" r="2.1"/><path d="M3.8 13.4c0-2.2 1.9-3.6 4.2-3.6s4.2 1.4 4.2 3.6"/></svg>
         客户端接入</a></li>
-      <li><a href="#config" data-view="config" title="配置">
+      <li><a href="#config" data-view="config" data-navsec="ops" title="配置">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>
         配置</a></li>
+      <li class="nav-empty" id="navEmpty" hidden>无匹配入口</li>
     </ul>
     <div class="sig">
-      <div class="row"><span class="pulse" id="navPulse"></span><span id="navState">连接中</span></div>
+      <div class="row" role="status" aria-live="polite"><span class="pulse" id="navPulse"></span><span id="navState">连接中</span></div>
       <div class="row sig-meta"><span id="navVer">v-</span><span id="navRedis">-</span></div>
     </div>
   </nav>
@@ -1832,6 +1866,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <h2 id="ttl">账号池</h2>
       <span class="sep">/</span>
       <span class="meta" id="subMeta">-</span>
+      <span class="meta fresh" id="freshMeta" title="最近一次概览数据刷新时间">—</span>
       <div class="grow"></div>
       <span class="entry-realm-switch" id="entryRealmSwitch" role="group" aria-label="全局当前域视图"></span>
       <a class="icon ghost" id="btnGitHub" href="https://github.com/misakano7545/workbuddy2api-panel"
@@ -1846,9 +1881,6 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       </button>
       <button class="icon ghost" id="btnLogout" title="登出（清空本机密钥）" aria-label="登出">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3M10 5l3 3-3 3M13 8H6"/></svg>
-      </button>
-      <button class="icon primary" id="btnAdd" title="添加账号" aria-label="添加账号">
-        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3.5v9M3.5 8h9"/></svg>
       </button>
     </div>
 
@@ -1997,6 +2029,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <button class="xs" id="btnActivityAll">活跃上报</button>
           <button class="xs" id="btnKeepaliveAll">全部保活</button>
           <button class="xs" id="btnTokenUnit" title="切换用量数字的计量单位：英文缩写（k/m/b）或中文数量级（万/亿/万亿/亿亿）。只影响显示，不影响数据。">单位：英文</button>
+          <button type="button" class="xs primary" id="btnAdd" title="添加账号" aria-label="添加账号">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><path d="M8 3.5v9M3.5 8h9"/></svg>添加账号</button>
         </header>
         <!-- 多选批量：只在勾选了账号时出现。作用域是勾选集合（跨筛选保留），
              与「组内批量」（按当前分组）不是一回事，文案各自写明。 -->
@@ -3717,6 +3751,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   </div>
 </div>
 
+<div id="navTip" aria-hidden="true"></div>
 <div id="toasts"></div>
 
 <!-- 请求上下文：从请求事件日志点行打开。内容可能很长，交给 .dlg .body 滚动，
