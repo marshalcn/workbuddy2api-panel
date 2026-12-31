@@ -612,8 +612,8 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .acts { display: flex; gap: 5px; justify-content: flex-end; white-space: nowrap; }
 .acts button { padding: 3.5px 8px; font-size: 12px; white-space: nowrap; flex: none; }
 td.acts { display: table-cell; vertical-align: middle; text-align: right; }
-.acts-inner { display: grid; grid-template-columns: repeat(3, 54px) 68px repeat(3, 54px); gap: 5px; justify-content: end; align-items: center; }
-.acts-inner.with-probe { grid-template-columns: repeat(4, 54px) 68px repeat(3, 54px); }
+.acts-inner { display: grid; grid-template-columns: repeat(4, 54px) 68px repeat(3, 54px); gap: 5px; justify-content: end; align-items: center; }
+.acts-inner.with-probe { grid-template-columns: repeat(5, 54px) 68px repeat(3, 54px); }
 .acts-inner button { width: 100%; height: 26px; box-sizing: border-box; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
 
 .empty { padding: 40px 20px; text-align: center; color: var(--ink-3); }
@@ -3458,6 +3458,33 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <span class="grow"></span>
       <button id="btnRemarkClose">关闭</button>
       <button class="primary" id="btnRemarkSave">保存</button>
+    </footer>
+  </div>
+</div>
+
+<!-- 账号响应测试：选择账号所属域模型，默认发 hi，只做旁路诊断 -->
+<div class="veil" id="accTestVeil">
+  <div class="dlg" style="width:540px">
+    <header>
+      <h3>账号响应测试</h3>
+      <div class="hint" id="accTestWho">—</div>
+    </header>
+    <div class="body">
+      <label class="fld"><span class="lb">测试模型</span>
+        <select id="accTestModel"><option value="">读取模型目录中…</option></select>
+        <span class="hint" id="accTestModelHint">从该账号所属域的对话模型目录读取；默认优先选该账号最近使用的模型。</span></label>
+      <label class="fld"><span class="lb">手动输入模型名（可选）</span>
+        <input id="accTestModelManual" spellcheck="false" placeholder="留空使用上面选择的模型；填写后优先用这里">
+        <span class="hint">目录读取失败或要测试目录外模型时使用；可填裸模型名或同域 cn:/global: 前缀。</span></label>
+      <label class="fld"><span class="lb">消息内容</span>
+        <input id="accTestMessage" maxlength="200" value="hi" placeholder="hi"></label>
+      <div class="hint">响应测试会向该账号发一次真实计费的最小对话请求（默认只发 <code>hi</code>）；不改账号池的冷却 / 熔断 / 权重 / 额度窗口 / 选号状态。</div>
+      <div id="accTestResult" class="hint" hidden style="margin-top:10px"></div>
+    </div>
+    <footer>
+      <span class="grow"></span>
+      <button type="button" id="btnAccTestClose">关闭</button>
+      <button type="button" class="primary" id="btnAccTestRun">开始测试</button>
     </footer>
   </div>
 </div>
