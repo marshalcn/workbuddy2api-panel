@@ -23,13 +23,17 @@
   --line-soft: rgba(148, 163, 184, .09);
   --ink: #f1f5f9;
   --ink-2: #94a3b8;
-  --ink-3: #64748b;
+  /* --ink-3 从 #64748b 提到 #7d8ba3：原值对 --surface #111827 只有 3.7:1，
+     低于 WCAG AA 4.5:1，而所有 .note/.hint/表头/时间戳都用它。新值 ≈5.1:1，
+     在玻璃面板合成色（≈#1a2337）上仍有 ≈4.5:1。 */
+  --ink-3: #7d8ba3;
   /* 余额趋势的账号身份色板（8 槽，槽 0 复用 --accent）。色相与对比度口径见
      app.js 的 BH_COLORS 注释——那里是判据，这里只管两套主题各给一份值。
      两套缺一不可：var() 引用未定义变量会静默回落，六条曲线会画成同一个颜色，
-     控制台连报错都没有（issue #347）。 */
-  --bh-1: #f0e070; --bh-2: #a7fa70; --bh-3: #70fa93; --bh-4: #70e1fa;
-  --bh-5: #9a8cf5; --bh-6: #ee70fa; --bh-7: #fa7097;
+     控制台连报错都没有（issue #347）。
+     深色系降饱和约 18%：玻璃/极光背景下高饱和黄绿粉会互相打架。 */
+  --bh-1: #e4d77c; --bh-2: #aaee7c; --bh-3: #7cee99; --bh-4: #7cd9ee;
+  --bh-5: #a195ec; --bh-6: #e47cee; --bh-7: #ee7c9c;
   --accent: #60a5fa;
   --accent-ink: #081226;
   --accent-soft: rgba(96, 165, 250, .14);
@@ -47,6 +51,38 @@
   --heat-gray: #94a3b8;
   --shadow: 0 1px 2px rgba(0,0,0,.35), 0 10px 28px -14px rgba(0,0,0,.65);
   --radius: 12px;
+  /* ── 材质层（玻璃三件套：半透明底 + blur + 1px 内高光）──────────────────
+     语义：shell = 壳层（nav/topbar）；panel = 面板（.box/.hero-card/.stats）；
+     raise = 浮层（.dlg/.tst/.pk-tip/.savebar）。**控件（input/select/按钮/表行）
+     保持实色**，玻璃只作用于容器，否则对比度崩。
+     两套主题各一份，缺一套会静默回落（见 css_vars_test.go）。 */
+  --glass-shell: rgba(17, 24, 39, .72);
+  --glass-panel: rgba(23, 32, 51, .52);
+  --glass-raise: rgba(30, 41, 59, .78);
+  --glass-line: rgba(148, 163, 184, .20);
+  --glass-hi: rgba(255, 255, 255, .07);
+  --glass-blur: 18px;          /* 壳层 */
+  --glass-blur-panel: 14px;    /* 面板 */
+  --glass-blur-float: 24px;    /* 浮层 */
+  --glass-sat: 140%;
+  /* ── 背景层：极光 + 网格（让玻璃背后有东西可透，科技感的主要来源）──── */
+  --mesh-1: color-mix(in srgb, var(--accent) 16%, transparent);
+  --mesh-2: color-mix(in srgb, var(--cn) 13%, transparent);
+  --grid-line: rgba(148, 163, 184, .05);
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+                 0 10px 30px -14px color-mix(in srgb, var(--accent) 65%, transparent);
+  /* ── 阶梯：圆角 / 间距 / 层级 / 动效 ───────────────────────────────────
+     z 轴必须成刻度：移动端抽屉(70) 低于浮层(80)，弹窗才盖得住侧栏；
+     旧的 60/65/70/90 里 .veil(60) 被 .nav(70) 盖住，是真实 bug。 */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+  --z-savebar: 35; --z-topbar: 40; --z-scrim: 65; --z-drawer: 70;
+  --z-overlay: 80; --z-tip: 85; --z-toast: 90;
+  --dur-1: 120ms; --dur-2: 180ms; --dur-3: 240ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  /* 玻璃体系里外阴影退居其次：面板靠内高光 + 极弱投影；浮层才用大投影。 */
+  --shadow-panel: 0 1px 2px rgba(0,0,0,.18), inset 0 1px 0 var(--glass-hi);
+  --shadow-float: 0 24px 64px -24px rgba(0,0,0,.7);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -59,7 +95,7 @@
   --line-soft: rgba(15, 23, 42, .055);
   --ink: #0f172a;
   --ink-2: #475569;
-  --ink-3: #64748b;
+  --ink-3: #5b6b82;
   /* 同 :root，浅底用 700 系压明度，否则黄绿系在白底上对比度不够。 */
   --bh-1: #7d7900; --bh-2: #368700; --bh-3: #008a23; --bh-4: #00819e;
   --bh-5: #1600bf; --bh-6: #af00bf; --bh-7: #bf0036;
@@ -79,6 +115,33 @@
   --err: #dc2626;
   --heat-gray: #64748b;
   --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 24px -12px rgba(15, 23, 42, .09);
+  /* 浅色玻璃必须更不透明，否则白底 + 模糊 = 糊成一片（见 :root 的同名令牌） */
+  --glass-shell: rgba(255, 255, 255, .82);
+  --glass-panel: rgba(255, 255, 255, .66);
+  --glass-raise: rgba(255, 255, 255, .90);
+  --glass-line: rgba(15, 23, 42, .10);
+  --glass-hi: rgba(255, 255, 255, .95);
+  --glass-blur: 14px;
+  --glass-blur-panel: 12px;
+  --glass-blur-float: 20px;
+  --mesh-1: color-mix(in srgb, var(--accent) 10%, transparent);
+  --mesh-2: color-mix(in srgb, var(--cn) 8%, transparent);
+  --grid-line: rgba(15, 23, 42, .045);
+  --shadow-panel: 0 1px 2px rgba(15, 23, 42, .05), inset 0 1px 0 var(--glass-hi);
+  --shadow-float: 0 24px 64px -28px rgba(15, 23, 42, .22);
+}
+/* 没有 backdrop-filter 的浏览器：玻璃回落实色，避免半透明底上直接压文字。 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-shell: #111827;
+    --glass-panel: #172033;
+    --glass-raise: #1e293b;
+  }
+  [data-theme="light"] {
+    --glass-shell: #ffffff;
+    --glass-panel: #ffffff;
+    --glass-raise: #ffffff;
+  }
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
@@ -87,6 +150,16 @@ body {
   background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
+/* 极光 + 网格背景：固定在视口，玻璃层透出它才有材质感。
+   只此一层——不加扫描线/粒子（24h 盯屏会累），也不做逐元素背景。 */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(900px 480px at 12% -10%, var(--mesh-1), transparent 62%),
+    radial-gradient(760px 440px at 88% 2%, var(--mesh-2), transparent 64%),
+    linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0/48px 48px,
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0/48px 48px;
+}
 ::selection { background: var(--accent-soft); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -94,7 +167,10 @@ body {
 /* ── 壳层：分组侧边栏 + 磨砂顶栏 + 主区 ────────────────────────────── */
 .shell { display: grid; grid-template-columns: 228px 1fr; min-height: 100vh; }
 .nav {
-  background: var(--surface); border-right: 1px solid var(--line);
+  background: var(--glass-shell); border-right: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow: inset 0 1px 0 var(--glass-hi);
   display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh;
 }
 .brand {
@@ -187,6 +263,9 @@ body {
     backdrop-filter: none; -webkit-backdrop-filter: none;
   }
   html.nav-animating .main { background-image: none; }
+  /* 动画期间也关掉网格背景与侧栏模糊：每帧重算整页背景/模糊会掉帧。 */
+  html.nav-animating body::before { background-image: none; }
+  html.nav-animating .nav { backdrop-filter: none; -webkit-backdrop-filter: none; }
   html.nav-collapsed .brand { padding: 14px 8px 10px; }
   html.nav-collapsed .brand-top { flex-direction: column; gap: 8px; }
   html.nav-collapsed .brand .name,
@@ -274,16 +353,15 @@ body {
 .pulse.bad { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
 .pulse.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 
-.main {
-  min-width: 0; display: flex; flex-direction: column;
-  background: radial-gradient(900px 320px at 72% -8%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 65%);
-}
+.main { min-width: 0; display: flex; flex-direction: column; }
 .topbar {
   display: flex; align-items: center; gap: 12px; padding: 13px 26px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 86%, transparent);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-  position: sticky; top: 0; z-index: 20;
+  border-bottom: 1px solid var(--glass-line);
+  background: var(--glass-shell);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  position: sticky; top: 0; z-index: var(--z-topbar);
 }
 .topbar h2 { font-size: 16px; font-weight: 680; letter-spacing: -.015em; }
 .topbar .sep { color: var(--ink-3); opacity: .55; }
@@ -371,8 +449,10 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
   gap: 16px; margin-bottom: 18px;
 }
 .hero-card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 16px 18px; display: flex; flex-direction: column; min-width: 0;
+  background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius);
+  backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-panel); padding: 16px 18px; display: flex; flex-direction: column; min-width: 0;
 }
 .hero-pool { grid-column: span 4; }
 .hero-credits { grid-column: span 5; }
@@ -473,8 +553,10 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .stats.auto { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .stats {
   display: grid; grid-template-columns: repeat(7, 1fr);
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
-  overflow: hidden; margin-bottom: 18px; box-shadow: var(--shadow);
+  border: 1px solid var(--glass-line); border-radius: var(--radius); background: var(--glass-panel);
+  backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  overflow: hidden; margin-bottom: 18px; box-shadow: var(--shadow-panel);
 }
 @media (max-width: 980px) { .stats { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 560px) { .stats { grid-template-columns: repeat(2, 1fr); } }
@@ -485,11 +567,13 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .box > .stats {
   border: 0; border-radius: 0; box-shadow: none; margin-bottom: 0;
   border-bottom: 1px solid var(--line-soft);
+  /* 嵌在面板里的统计条不叠第二层模糊（同屏 blur 层数有预算）。 */
+  background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .box > .stats .st, .box > .stats .stat { border-bottom: 0; }
 
 /* ── 面板块 ───────────────────────────────────────────────────────── */
-.box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 18px; overflow: hidden; }
+.box { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius); backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); box-shadow: var(--shadow-panel); margin-bottom: 18px; overflow: hidden; }
 .box > header { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; }
 .box > header h3 { font-size: 14px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .box > header h3 .hint { font-size: 11.5px; font-weight: 400; color: var(--ink-3); margin-left: 8px; }
@@ -673,21 +757,26 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   details.cfg-adv[open] > summary { margin-bottom: 8px; }
 .savebar {
   display: flex; align-items: center; gap: 12px; padding: 13px 18px;
-  border: 1px solid var(--line); border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  box-shadow: var(--shadow); position: sticky; bottom: 14px; z-index: 15;
+  border: 1px solid var(--glass-line); border-radius: var(--radius);
+  background: var(--glass-raise);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi);
+  position: sticky; bottom: 14px; z-index: var(--z-savebar);
 }
 .savebar .grow { flex: 1; }
 .restart-note { color: var(--warn); font-size: 12.5px; }
 
 /* ── 弹层 ─────────────────────────────────────────────────────────── */
-.veil { position: fixed; inset: 0; background: rgba(6,8,15,.64); backdrop-filter: blur(4px); display: none; z-index: 60; }
+.veil { position: fixed; inset: 0; background: rgba(6,8,15,.64); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: none; z-index: var(--z-overlay); }
+[data-theme="light"] .veil { background: rgba(15, 23, 42, .32); }
 .veil.on { display: flex; align-items: center; justify-content: center; padding: 20px; }
 .dlg {
-  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  background: var(--glass-raise); border: 1px solid var(--glass-line); border-radius: 14px;
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
   width: 560px; max-width: 100%; max-height: 86vh; display: flex; flex-direction: column;
-  box-shadow: 0 24px 64px -20px rgba(0,0,0,.6);
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi);
 }
 .dlg header { padding: 17px 20px 13px; border-bottom: 1px solid var(--line-soft); }
 .dlg header h3 { font-size: 15.5px; font-weight: 650; }
@@ -713,10 +802,13 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 @keyframes blink { 0% { opacity: 1; } 50% { opacity: .3; } 100% { opacity: 1; } }
 
 /* ── Toast ───────────────────────────────────────────────────────── */
-#toasts { position: fixed; right: 20px; bottom: 20px; z-index: 90; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+#toasts { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .tst {
-  background: var(--raise); border: 1px solid var(--line); border-left: 3px solid var(--ink-3);
-  border-radius: 10px; padding: 10px 15px; font-size: 13px; box-shadow: var(--shadow); max-width: 380px;
+  background: var(--glass-raise); border: 1px solid var(--glass-line); border-left: 3px solid var(--ink-3);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  border-radius: 10px; padding: 10px 15px; font-size: 13px;
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); max-width: 380px;
 }
 .tst.ok { border-left-color: var(--ok); } .tst.err { border-left-color: var(--bad); }
 
@@ -727,10 +819,10 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   .shell { grid-template-columns: 1fr; }
   #btnNav { display: inline-flex; align-items: center; justify-content: center; }
   .nav-collapse { display: none; }
-  .nav-scrim { display: block; position: fixed; inset: 0; background: rgba(6,8,13,.62); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 65; }
+  .nav-scrim { display: block; position: fixed; inset: 0; background: rgba(6,8,13,.62); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: var(--z-scrim); }
   .nav-scrim.on { opacity: 1; pointer-events: auto; }
   .nav {
-    position: fixed; left: 0; top: 0; bottom: 0; height: auto; z-index: 70;
+    position: fixed; left: 0; top: 0; bottom: 0; height: auto; z-index: var(--z-drawer);
     width: min(300px, 84vw); min-width: 0; border-right: none;
     transform: translateX(-105%); visibility: hidden;
     transition: transform .25s ease-out, visibility .25s;
@@ -769,7 +861,10 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   .kpis.k8 { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .kpis.pk-kpis { padding: 0; margin-bottom: 18px; }
   .kpis.pk-kpis .kpi {
-    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+    background: var(--glass-panel); border: 1px solid var(--glass-line);
+    backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+    box-shadow: var(--shadow-panel);
   }
   /* 8 张 KPI 只在 ≥1501px 一行排 8 列；1200–1500 的中等视口排 8 列会把标题/数值挤到裁切。 */
   @media (max-width: 1500px) {
@@ -915,9 +1010,12 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   #pkExpiry.hl [data-uid] { opacity: .14; }
   #pkExpiry.hl [data-uid].on { opacity: 1; }
   #pkExpiry [data-uid] { transition: opacity .12s; }
-  .pk-tip { position: fixed; z-index: 60; max-width: min(460px, calc(100vw - 24px)); pointer-events: none;
-    background: var(--raise); color: var(--ink); border: 1px solid var(--line);
-    border-radius: 8px; padding: 7px 10px; box-shadow: var(--shadow); font-size: 11.5px; line-height: 1.55; }
+  .pk-tip { position: fixed; z-index: var(--z-tip); max-width: min(460px, calc(100vw - 24px)); pointer-events: none;
+    background: var(--glass-raise); color: var(--ink); border: 1px solid var(--glass-line);
+    backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+    box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi);
+    border-radius: 8px; padding: 7px 10px; font-size: 11.5px; line-height: 1.55; }
   .pk-tip .tip-h { display: flex; align-items: center; gap: 6px; font-weight: 600; }
   .pk-tip .tip-h i { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; }
   .pk-tip .tip-v { margin-top: 2px; font: 650 12.5px var(--mono); font-variant-numeric: tabular-nums; }
@@ -1168,7 +1266,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 /* >>> modellimits-css（模型限流映射：工具条筛选、汇总卡、池级进度条、降级链、限流弹窗） */
 /* 汇总卡：一域一张，数值大、标签小；窄了就自动折成单列（不写死列数）。 */
 .ml-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.ml-sc { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow); padding: 13px 15px; }
+.ml-sc { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: 11px; backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); box-shadow: var(--shadow-panel); padding: 13px 15px; }
 .ml-sc-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
 .ml-sc-nm { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-sc-gd { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 10px; }
