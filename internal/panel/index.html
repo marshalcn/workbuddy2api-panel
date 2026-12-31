@@ -2510,12 +2510,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <div class="grid2">
                 <label class="fld"><span class="lb">名称</span>
                   <input id="entryKeyName" name="entry_key_name" maxlength="120" placeholder="例如：团队 A / 国际客户端"></label>
-                <label class="fld"><span class="lb">密钥（人工指定可选）</span>
-                  <div class="entry-key-secret-row">
-                    <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空自动生成高强度密钥">
-                    <button type="button" class="xs" id="entryKeyRandom" title="用浏览器安全随机数生成高强度密钥并填入">随机生成</button>
-                  </div>
-                  <span class="hint" id="entryKeySecretHint">留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白），或点「随机生成」先填入再保存。</span></label>
+                <details class="cfg-adv" id="entryKeyManualSecretAdv">
+                  <summary>高级：手工指定密钥（可选）</summary>
+                  <label class="fld"><span class="lb">密钥（手工指定可选）</span>
+                    <div class="entry-key-secret-row">
+                      <input id="entryKeySecret" name="entry_key_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="默认留空，由后端随机生成">
+                      <button type="button" class="xs" id="entryKeyRandom" title="用浏览器安全随机数生成高强度密钥并填入">随机生成</button>
+                    </div>
+                    <span class="hint" id="entryKeySecretHint">默认留空，保存时由后端用加密随机数生成高强度密钥；手工指定时至少 8 位、不含空白。保存成功后明文仅显示一次并可复制，不写入 localStorage。</span></label>
+                </details>
                 <label class="fld"><span class="lb">绑定域</span>
                   <select id="entryKeyRealm" name="entry_key_realm">
                     <option value="">跟随默认域</option>

@@ -128,7 +128,7 @@ func TestGatewayKeysListCreateRevealAndAuth(t *testing.T) {
 		t.Fatalf("admin_key 字段缺失/未标记")
 	}
 
-	// 新建：默认随机生成高强度密钥（列表/响应不明文，reveal 才返回），字段持久化并热生效。
+	// 新建：默认随机生成高强度密钥（仅创建响应一次性返回明文；列表/更新不含明文），字段持久化并热生效。
 	code, out, raw = keysPanelReq(t, p, admin, http.MethodPost, "/panel/api/gateway/keys",
 		`{"name":"团队A","realm":"intl","models":["glm-*"],"accounts":["u1"],"max_concurrent":2,"daily_credit_limit":5}`)
 	if code != 200 {
@@ -149,7 +149,7 @@ func TestGatewayKeysListCreateRevealAndAuth(t *testing.T) {
 	if strings.Contains(string(raw), "sk-") && createdRow["masked"] == "" {
 		t.Fatalf("响应未脱敏：%s", raw)
 	}
-	// 找到持久化的密钥原文（仅测试内部检查长度/强度；API 列表与创建响应都不得出现它）。
+	// 找到持久化的密钥原文（仅测试内部检查长度/强度；创建响应仅一次性返回它，列表不出现）。
 	var createdSecret string
 	for _, k := range saved {
 		if k.ID == createdID {
@@ -159,8 +159,11 @@ func TestGatewayKeysListCreateRevealAndAuth(t *testing.T) {
 	if len(createdSecret) < 32 {
 		t.Fatalf("随机密钥强度不足：len=%d", len(createdSecret))
 	}
-	if strings.Contains(string(raw), createdSecret) {
-		t.Fatalf("创建响应泄露密钥明文：%s", raw)
+	if out["plaintext"] != createdSecret {
+		t.Fatalf("创建响应应一次性返回后端生成的明文：got=%v want=%q", out["plaintext"], createdSecret)
+	}
+	if strings.Contains(string(raw), admin) {
+		t.Fatalf("创建响应不应泄露管理密钥：%s", raw)
 	}
 	liveKeys := live.Load().APIKeys
 	if k, ok := live.Load().LookupEntryKey(createdSecret); !ok || k.ID != createdID {

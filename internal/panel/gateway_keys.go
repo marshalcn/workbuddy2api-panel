@@ -367,29 +367,31 @@ func hasDeletedKeyID(keys []entry.APIKey, id string) bool {
 
 // applySingleKeyPatch 把单条 patch 合并进 all：id 命中且 allowExisting 时半更新，
 // 否则创建（单条 POST 新建不允许复用已有 id）。返回实际生效的密钥 id。
-func (p *Panel) applySingleKeyPatch(all *[]entry.APIKey, patch gatewayKeyPatch, forcedID string, allowExisting bool) (string, error) {
+// 返回 (实际 id, 新建时的一次性明文, error)；更新已有条目时第二个返回值为空，
+// 调用方只允许在创建响应里把明文返回给前端一次。
+func (p *Panel) applySingleKeyPatch(all *[]entry.APIKey, patch gatewayKeyPatch, forcedID string, allowExisting bool) (string, string, error) {
 	id := strings.TrimSpace(forcedID)
 	if id == "" && patch.ID != nil {
 		id = strings.TrimSpace(*patch.ID)
 	}
 	if id != "" && isGatewayAdminReservedID(id) {
-		return "", fmt.Errorf("管理密钥不能通过入口密钥 API 修改或删除")
+		return "", "", fmt.Errorf("管理密钥不能通过入口密钥 API 修改或删除")
 	}
 	if id != "" {
 		if idx := findLiveKeyIndex(*all, id); idx >= 0 {
 			if !allowExisting {
-				return "", fmt.Errorf("密钥 id %q 已存在（重复 id）", id)
+				return "", "", fmt.Errorf("密钥 id %q 已存在（重复 id）", id)
 			}
 			applyGatewayKeyPatch(&(*all)[idx], patch, false)
-			return id, nil
+			return id, "", nil
 		}
 		if hasDeletedKeyID(*all, id) {
-			return "", fmt.Errorf("密钥 id %q 已软删除，不能复用", id)
+			return "", "", fmt.Errorf("密钥 id %q 已软删除，不能复用", id)
 		}
 	} else {
 		gen, err := randomEntryID(allKeyIDs(*all))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		id = gen
 	}
@@ -400,7 +402,7 @@ func (p *Panel) applySingleKeyPatch(all *[]entry.APIKey, patch gatewayKeyPatch, 
 	if patch.Key == nil || strings.TrimSpace(*patch.Key) == "" {
 		secret, err := randomEntrySecret()
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		k.Key = secret
 		if patch.Key != nil {
@@ -410,7 +412,7 @@ func (p *Panel) applySingleKeyPatch(all *[]entry.APIKey, patch gatewayKeyPatch, 
 	}
 	applyGatewayKeyPatch(&k, patch, true)
 	*all = append(*all, k)
-	return id, nil
+	return id, k.Key, nil
 }
 
 func (p *Panel) softDeleteKey(all *[]entry.APIKey, id string) error {
@@ -490,16 +492,24 @@ func (p *Panel) createOrSaveGatewayKeys(w http.ResponseWriter, r *http.Request) 
 			p.writeKeyValidation(w, err)
 			return
 		}
+		createdSecrets := map[string]string{}
 		for _, patch := range patches {
-			if _, err := p.applySingleKeyPatch(&all, patch, "", true); err != nil {
+			id, createdSecret, err := p.applySingleKeyPatch(&all, patch, "", true)
+			if err != nil {
 				p.writeKeyValidation(w, err)
 				return
+			}
+			if createdSecret != "" {
+				createdSecrets[id] = createdSecret
 			}
 		}
 		if !p.persistAndApplyKeys(w, all) {
 			return
 		}
 		out := p.gatewayKeysPayload()
+		if len(createdSecrets) > 0 {
+			out["plaintexts"] = createdSecrets
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -519,10 +529,15 @@ func (p *Panel) createOrSaveGatewayKeys(w http.ResponseWriter, r *http.Request) 
 			p.writeKeyValidation(w, err)
 			return
 		}
+		createdSecrets := map[string]string{}
 		for _, patch := range bulk.Keys {
-			if _, err := p.applySingleKeyPatch(&all, patch, "", true); err != nil {
+			id, createdSecret, err := p.applySingleKeyPatch(&all, patch, "", true)
+			if err != nil {
 				p.writeKeyValidation(w, err)
 				return
+			}
+			if createdSecret != "" {
+				createdSecrets[id] = createdSecret
 			}
 		}
 		ids := append(append([]string(nil), bulk.DeletedIDs...), bulk.DeleteIDs...)
@@ -536,6 +551,9 @@ func (p *Panel) createOrSaveGatewayKeys(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		out := p.gatewayKeysPayload()
+		if len(createdSecrets) > 0 {
+			out["plaintexts"] = createdSecrets
+		}
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -546,7 +564,7 @@ func (p *Panel) createOrSaveGatewayKeys(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	affectedID, err := p.applySingleKeyPatch(&all, patch, "", false)
+	affectedID, createdSecret, err := p.applySingleKeyPatch(&all, patch, "", false)
 	if err != nil {
 		p.writeKeyValidation(w, err)
 		return
@@ -560,6 +578,9 @@ func (p *Panel) createOrSaveGatewayKeys(w http.ResponseWriter, r *http.Request) 
 			out["key"] = row
 			break
 		}
+	}
+	if createdSecret != "" {
+		out["plaintext"] = createdSecret
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -594,7 +615,7 @@ func (p *Panel) updateGatewayKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "未找到密钥 "+id)
 		return
 	}
-	if _, err := p.applySingleKeyPatch(&all, patch, id, true); err != nil {
+	if _, _, err := p.applySingleKeyPatch(&all, patch, id, true); err != nil {
 		p.writeKeyValidation(w, err)
 		return
 	}

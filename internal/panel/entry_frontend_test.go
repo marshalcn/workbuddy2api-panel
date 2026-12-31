@@ -1659,15 +1659,17 @@ const payload = (over = {}) => ({
   assert.ok(html.includes('已生效') && html.includes('实际落域 国际版 Global'));
   assert.ok(!JSON.stringify(env.store).includes(createSecret), 'localStorage 不得保存密钥明文');
 
-  // 5) 推荐生成：一次提交国内版 + 国际版两把随机密钥，保存后自动校验并在内存显示明文。
+  // 5) 推荐生成：后端随机生成两把（不提交 key），保存后自动校验并一次性展示两把明文。
   const oldCalls = env.calls.length;
   let bulkBody = null;
+  const recCN = 'sk-' + 'a'.repeat(48), recGL = 'sk-' + 'b'.repeat(48);
   env.setApi(async (p, o) => {
     if (p === 'gateway/keys' && o.method === 'POST') {
       bulkBody = JSON.parse(o.body);
       const p0 = payload();
       p0.entry_keys.push({ id: 'k-rec-cn', name: '推荐·国内版 CN', realm: 'cn', enabled: true, masked: 'sk-r******4444', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 });
       p0.entry_keys.push({ id: 'k-rec-gl', name: '推荐·国际版 Global', realm: 'global', enabled: true, masked: 'sk-r******5555', models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 });
+      p0.plaintexts = { 'k-rec-cn': recCN, 'k-rec-gl': recGL };
       return p0;
     }
     if (p === 'gateway/keys/k-rec-cn/verify' && o.method === 'POST') return { ok: true, id: 'k-rec-cn', effective: true, effective_realm: 'cn', realm_source: 'key', bound_realm: 'cn', reason: '' };
@@ -1679,14 +1681,13 @@ const payload = (over = {}) => ({
   assert.ok(bulkBody && Array.isArray(bulkBody.keys) && bulkBody.keys.length === 2, '推荐生成应一次提交两把密钥');
   assert.strictEqual(bulkBody.keys[0].realm, 'cn');
   assert.strictEqual(bulkBody.keys[1].realm, 'global');
-  assert.ok(/^sk-[0-9a-f]{48}$/.test(bulkBody.keys[0].key) && /^sk-[0-9a-f]{48}$/.test(bulkBody.keys[1].key), '推荐密钥应随机生成');
-  assert.notStrictEqual(bulkBody.keys[0].key, bulkBody.keys[1].key);
+  assert.ok(!('key' in bulkBody.keys[0]) && !('key' in bulkBody.keys[1]), '推荐生成应由后端随机生成，不提交 key');
   html = env.els.entryKeysList.innerHTML;
-  assert.ok(html.includes(bulkBody.keys[0].key) && html.includes(bulkBody.keys[1].key), '推荐生成后应在内存中显示两把明文');
+  assert.ok(html.includes(recCN) && html.includes(recGL), '推荐生成后应在内存中显示两把明文');
   assert.ok(html.includes('推荐·国内版 CN') && html.includes('推荐·国际版 Global'));
   const newCalls = env.calls.slice(oldCalls).map(c => c[0]);
   assert.ok(newCalls.includes('gateway/keys/k-rec-cn/verify') && newCalls.includes('gateway/keys/k-rec-gl/verify'), '推荐生成后应自动校验两把密钥：' + JSON.stringify(newCalls));
-  assert.ok(!JSON.stringify(env.store).includes(bulkBody.keys[0].key), '推荐生成的明文不得进入 localStorage');
+  assert.ok(!JSON.stringify(env.store).includes(recCN), '推荐生成的明文不得进入 localStorage');
   console.log('ENTRY KEY VERIFY/RECOMMEND FRONTEND OK');
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 `

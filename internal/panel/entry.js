@@ -354,6 +354,7 @@
   var editingKeyID = null;
   var keyFormOpen = false;
   var keyFormBusy = false;
+  var createdPlaintexts = [];
 
   function entryKeyEntries(data) {
     if (!data) return [];
@@ -445,6 +446,35 @@
       '</select>';
   }
 
+  function rememberCreatedPlaintext(id, name, plaintext) {
+    if (!id || !plaintext) return;
+    for (var i = 0; i < createdPlaintexts.length; i++) {
+      if (createdPlaintexts[i].id === id) {
+        createdPlaintexts[i].name = name || createdPlaintexts[i].name;
+        createdPlaintexts[i].plaintext = plaintext;
+        return;
+      }
+    }
+    createdPlaintexts.push({ id: id, name: name || id, plaintext: plaintext });
+  }
+
+  function entryCreatedNoticeHTML() {
+    if (!createdPlaintexts.length) return '';
+    var rows = createdPlaintexts.map(function (it) {
+      var id = escapeHTML(it.id);
+      return '<div class="entry-created-row" data-created-key-id="' + id + '">' +
+        '<span class="entry-created-name">' + escapeHTML(it.name || it.id) + '</span>' +
+        '<code class="entry-created-secret">' + escapeHTML(it.plaintext) + '</code>' +
+        '<button type="button" class="xs" data-created-copy="' + id + '">复制</button>' +
+        '</div>';
+    }).join('');
+    return '<div class="entry-created-notice" id="entryKeyCreatedNotice" role="status">' +
+      '<div class="entry-created-title"><b>密钥已创建：明文仅显示一次</b>，请立即复制保存；刷新列表或关闭提示后不再展示，且不会写入 localStorage。</div>' +
+      rows +
+      '<button type="button" class="xs ghost" id="entryKeyCreatedDismiss">我已保存，关闭提示</button>' +
+      '</div>';
+  }
+
   function entryKeyRowHTML(k, isAdmin) {
     if (isAdmin) {
       var adminMasked = k.masked || k.key_masked || '';
@@ -500,7 +530,7 @@
     if (!rows) {
       rows = '<tr><td colspan="4"><div class="empty"><div class="big">还没有对外 API Key</div>点击右上角「新建对外 API Key」创建第一把；对外 API Key（入口密钥）只能调用推理端点，不能访问管理面板</div></td></tr>';
     }
-    var html = errBanner + '<div class="entry-key-list-head">' +
+    var html = errBanner + entryCreatedNoticeHTML() + '<div class="entry-key-list-head">' +
       '<span>对外 API Key ' + entries.length + ' 把</span>' +
       '<span class="note">' + (admin ? '含 1 把管理密钥（统一列表，不按域拆页）' : '尚未配置管理密钥') + '</span>' +
       '</div>' +
@@ -518,6 +548,26 @@
         }).join('') + '</details>';
     }
     return html;
+  }
+
+  function dismissCreatedPlaintexts() {
+    createdPlaintexts = [];
+    renderEntryKeysUI();
+  }
+
+  function copyCreatedPlaintext(id) {
+    var item = null;
+    for (var i = 0; i < createdPlaintexts.length; i++) {
+      if (createdPlaintexts[i].id === id) { item = createdPlaintexts[i]; break; }
+    }
+    if (!item) return Promise.resolve(false);
+    return copyText(item.plaintext).then(function () {
+      notify('已复制新密钥明文到剪贴板', 'ok');
+      return true;
+    }).catch(function (e) {
+      notify('复制新密钥失败：' + ((e && e.message) || e), 'err');
+      return false;
+    });
   }
 
   function renderEntryKeysUI() {
@@ -553,6 +603,7 @@
       .then(function () { return entryApi('gateway/keys'); })
       .then(function (d) {
         keysPayload = d || {};
+        createdPlaintexts = [];
         keyVerifyResults = Object.create(null);
         keysLoaded = true;
         keysError = '';
@@ -594,19 +645,21 @@
     var wrap = document.getElementById('entryKeyFormWrap');
     if (wrap) wrap.hidden = false;
     var title = document.getElementById('entryKeyFormTitle');
-    if (title) title.textContent = editingKeyID ? '编辑入口密钥' : '新建入口密钥';
+    if (title) title.textContent = editingKeyID ? '编辑对外 API Key' : '新建对外 API Key';
+    var manualAdv = document.getElementById('entryKeyManualSecretAdv');
+    if (manualAdv) manualAdv.open = false;
     var setVal = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
     setVal('entryKeyName', key && key.name ? key.name : '');
     setVal('entryKeySecret', '');
     var secretEl = document.getElementById('entryKeySecret');
     if (secretEl) {
-      secretEl.placeholder = editingKeyID ? '留空保持原密钥不变' : '留空自动生成高强度密钥';
+      secretEl.placeholder = editingKeyID ? '留空保持原密钥不变' : '默认留空，由后端随机生成';
       secretEl.type = 'password';
     }
     var hint = document.getElementById('entryKeySecretHint');
     if (hint) hint.textContent = editingKeyID
       ? '留空保持原密钥不变；填写则替换为新的手工指定密钥（至少 8 位、不含空白）。'
-      : '留空由网关用加密随机数生成高强度密钥；也可手工指定（至少 8 位、不含空白）。';
+      : '默认留空，保存时由后端用加密随机数生成高强度密钥；手工指定时至少 8 位、不含空白。保存成功后明文仅显示一次并可复制。';
     var realmEl = document.getElementById('entryKeyRealm');
     if (realmEl) realmEl.value = normalizeRealm(key && key.realm, false) || '';
     var enabledEl = document.getElementById('entryKeyEnabled');
@@ -705,14 +758,12 @@
   }
 
   function createRecommendedEntryKeys() {
-    var cnSecret = randomEntryKeySecret();
-    var glSecret = randomEntryKeySecret();
     var before = {};
     entryKeyEntries(keysPayload).forEach(function (k) { if (k && k.id) before[k.id] = true; });
     var body = {
       keys: [
-        { name: '推荐·国内版 CN', key: cnSecret, realm: 'cn', enabled: true, models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 },
-        { name: '推荐·国际版 Global', key: glSecret, realm: 'global', enabled: true, models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 }
+        { name: '推荐·国内版 CN', realm: 'cn', enabled: true, models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 },
+        { name: '推荐·国际版 Global', realm: 'global', enabled: true, models: [], accounts: [], max_concurrent: 0, daily_credit_limit: 0 }
       ]
     };
     return entryApi('gateway/keys', { method: 'POST', body: JSON.stringify(body) })
@@ -722,21 +773,24 @@
         var fresh = entryKeyEntries(keysPayload).filter(function (k) { return k && k.id && !before[k.id]; });
         var cnRow = fresh[0] || null;
         var glRow = fresh[1] || null;
-        if (cnRow) revealedKeys[cnRow.id] = cnSecret;
-        if (glRow) revealedKeys[glRow.id] = glSecret;
+        var plaintexts = (resp && resp.plaintexts && typeof resp.plaintexts === 'object') ? resp.plaintexts : {};
+        fresh.forEach(function (row) {
+          var sec = plaintexts[row.id];
+          if (sec) rememberCreatedPlaintext(row.id, row.name || '', String(sec));
+        });
         renderEntryKeysUI();
         var ids = [];
         if (cnRow) ids.push(cnRow.id);
         if (glRow) ids.push(glRow.id);
         return Promise.all(ids.map(function (id) { return verifyGatewayKey(id, true); })).then(function () {
           renderEntryKeysUI();
-          notify('已推荐生成国内版 + 国际版入口密钥并热生效（明文仅保存在当前页面内存，请及时复制）', 'ok');
+          notify('已推荐生成国内版 + 国际版对外 API Key 并热生效（明文仅显示一次，请及时复制保存）', 'ok');
           emit('keys-change', { id: ids.join(','), action: 'recommend' });
           return ids;
         });
       })
       .catch(function (e) {
-        notify('推荐生成入口密钥失败：' + ((e && e.message) || e), 'err');
+        notify('推荐生成对外 API Key 失败：' + ((e && e.message) || e), 'err');
         return null;
       });
   }
@@ -758,8 +812,13 @@
       .then(function (resp) {
         var applied = applyKeysPayload(resp);
         var newID = id || (resp && resp.key && resp.key.id) || '';
-        if (id) delete revealedKeys[id];
-        if (newID && pendingSecret) revealedKeys[newID] = pendingSecret;
+        if (id) {
+          delete revealedKeys[id];
+          if (pendingSecret) revealedKeys[id] = pendingSecret;
+        } else if (newID) {
+          var createdSecret = (resp && typeof resp.plaintext === 'string' && resp.plaintext) ? resp.plaintext : pendingSecret;
+          if (createdSecret) rememberCreatedPlaintext(newID, (resp && resp.key && resp.key.name) || body.name || '', createdSecret);
+        }
         closeEntryKeyForm();
         if (!applied) {
           return refreshGatewayKeys(true).then(function () { return newID; });
@@ -769,16 +828,17 @@
       })
       .then(function (verifyID) {
         if (!verifyID) {
-          notify(id ? '入口密钥已更新并热生效' : '入口密钥已创建并热生效（默认脱敏，点击「显示明文」查看）', 'ok');
+          notify(id ? '对外 API Key 已更新并热生效' : '对外 API Key 已创建并热生效（明文仅显示一次）', 'ok');
           emit('keys-change', { id: '', action: id ? 'update' : 'create' });
           return true;
         }
         return verifyGatewayKey(verifyID, true).then(function (vr) {
           renderEntryKeysUI();
-          var okMsg = id ? '入口密钥已更新并热生效' : '入口密钥已创建并热生效';
+          var okMsg = id ? '对外 API Key 已更新并热生效' : '对外 API Key 已创建并热生效';
           if (vr && !vr.effective) okMsg += '（校验未通过：' + (vr.reason || '未生效') + '）';
+          else if (!id) okMsg += '（明文仅显示一次，请立即复制保存）';
           else if (pendingSecret) okMsg += '（已显示明文，仅保存在当前页面内存）';
-          else if (!id) okMsg += '（默认脱敏，点击「显示明文」查看）';
+          else okMsg += '（默认脱敏，点击「显示明文」查看）';
           notify(okMsg, (vr && !vr.effective) ? 'err' : 'ok');
           emit('keys-change', { id: verifyID, action: id ? 'update' : 'create' });
           return true;
@@ -1355,6 +1415,10 @@
         if (randomBtn) { fillRandomEntryKeySecret(); return; }
         var recommendBtn = t && t.closest ? t.closest('#entryKeyRecommend') : null;
         if (recommendBtn) { createRecommendedEntryKeys(); return; }
+        var createdCopy = t && t.closest ? t.closest('[data-created-copy]') : null;
+        if (createdCopy) { copyCreatedPlaintext(createdCopy.getAttribute('data-created-copy')); return; }
+        var createdDismiss = t && t.closest ? t.closest('#entryKeyCreatedDismiss') : null;
+        if (createdDismiss) { dismissCreatedPlaintexts(); return; }
         var act = t && t.closest ? t.closest('[data-key-act]') : null;
         if (act) {
           var id = act.getAttribute('data-key-id');
@@ -1480,6 +1544,8 @@
     entryKeyRowHTML: entryKeyRowHTML,
     entryKeysHTML: entryKeysHTML,
     changeGatewayKeyRealm: changeGatewayKeyRealm,
+    copyCreatedPlaintext: copyCreatedPlaintext,
+    dismissCreatedPlaintexts: dismissCreatedPlaintexts,
     getKeys: function () { return keysPayload; },
     refreshGatewayKeys: refreshGatewayKeys,
     openEntryKeyForm: openEntryKeyForm,
