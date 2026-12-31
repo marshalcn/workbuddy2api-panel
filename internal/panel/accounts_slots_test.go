@@ -5,16 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 )
 
-// TestAccountsActsSlots 账号池操作列的槽位数：没有冻结账号时不能给「探活」留空列。
-//
-// 为什么需要：八个动作按固定槽位输出（缺位留空 span），整列才能逐行对齐。「探活」是
-// 冻结态专属，如果无条件占位，29 个健康账号每行都在「任务」和「暂停选号」之间空出
-// 一条 64px 的缝（用户反馈「中间留白难受」）。反过来也不能直接删——有冻结行时少一列，
-// 8 个孩子塞进 7 个 grid 轨道会折出隐式第二行，按钮整体错位。两条都看不见失败，所以
-// 用 node 跑真实 renderAccounts 数槽位。
+// TestAccountsActsSlots 账号池操作列（UI-11 重构后）：每行只留 1 个主操作 + 「⋯」更多，
+// 其余动作（签到/余额/任务/测试连接/探活/禁用/备注/移除）收在行内 .acts-menu 模板里。
+// 为什么还要数：菜单是克隆弹出的，模板缺项就再也点不到；「探活」仍必须是冻结态专属，
+// 健康行里不该出现（否则用户会去点一个只会报错的按钮）。
 func TestAccountsActsSlots(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -54,29 +52,37 @@ const acct = (uid, extra) => Object.assign({
   success_count: 1, err_total: 0, in_flight: 0,
 }, extra || {});
 
-// 操作列内每个槽位（按钮或空 span）算一个
-function slots(html) {
+// 每行的操作列：.acts-main 里的主操作 + ⋯，.acts-menu 模板里的其余动作
+function cells(html) {
   const out = [];
-  const re = /<div class="acts-inner([^"]*)">([\s\S]*?)<\/div>/g;
+  const re = /<td class="acts">([\s\S]*?)<\/td><\/tr>/g;
   let m;
   while ((m = re.exec(html))) {
-    const seg = m[2];
+    const seg = m[1];
+    const mainM = /<div class="acts-main">([\s\S]*?)<\/div>/.exec(seg);
+    const menuM = /<div class="acts-menu"([^>]*)>([\s\S]*?)<\/div>/.exec(seg);
+    const main = mainM ? mainM[1] : '';
+    const menu = menuM ? menuM[2] : '';
     out.push({
-      cls: m[1].trim(),
-      n: (seg.match(/<button|<span class="slot"/g) || []).length,
+      mainBtns: (main.match(/<button/g) || []).length,
+      mainActions: (main.match(/data-a="[a-z_]+"/g) || []).map(x => x.slice(8, -1)),
+      more: main.indexOf('data-more=') >= 0,
+      menuN: (menu.match(/<button/g) || []).length,
+      menuActions: (menu.match(/data-a="[a-z_]+"/g) || []).map(x => x.slice(8, -1)),
       probe: seg.indexOf('data-a="probe_ban"') >= 0,
+      hidden: !!(menuM && menuM[1].indexOf(' hidden') >= 0),
     });
   }
   return out;
 }
 
 const out = {};
-// 三个健康账号：不该有探活 & 不该有 .with-probe
+// 三个健康账号：不该有探活
 stubs.render([acct('u1'), acct('u2'), acct('u3')]);
-out.healthy = slots(el('accBody').innerHTML);
-// 一个禁用 + 一个冷却中的普通账号
+out.healthy = cells(el('accBody').innerHTML);
+// 一个健康 + 一个禁用 + 一个冷却中的普通账号
 stubs.render([acct('u1'), acct('u2', { disabled: true }), acct('u3', { cool_remaining_sec: 60 })]);
-out.frozen = slots(el('accBody').innerHTML);
+out.frozen = cells(el('accBody').innerHTML);
 process.stdout.write(JSON.stringify(out));`
 
 	f, err := os.CreateTemp(t.TempDir(), "accslots-*.cjs")
@@ -93,9 +99,13 @@ process.stdout.write(JSON.stringify(out));`
 		t.Fatalf("node failed: %v\n%s", err, out)
 	}
 	type row struct {
-		Cls   string `json:"cls"`
-		N     int    `json:"n"`
-		Probe bool   `json:"probe"`
+		MainBtns    int      `json:"mainBtns"`
+		MainActions []string `json:"mainActions"`
+		More        bool     `json:"more"`
+		MenuN       int      `json:"menuN"`
+		MenuActions []string `json:"menuActions"`
+		Probe       bool     `json:"probe"`
+		Hidden      bool     `json:"hidden"`
 	}
 	var got struct {
 		Healthy []row `json:"healthy"`
@@ -105,63 +115,150 @@ process.stdout.write(JSON.stringify(out));`
 		t.Fatalf("bad json: %v\n%s", err, out)
 	}
 
+	has := func(xs []string, want string) bool {
+		for _, x := range xs {
+			if x == want {
+				return true
+			}
+		}
+		return false
+	}
+	// 健康行：主操作是「暂停选号」+ ⋯，菜单里是其余 7 个动作，模板 hidden
+	healthyMenu := []string{"checkin", "balance", "tasks", "test", "disable", "remark", "remove"}
 	if len(got.Healthy) != 3 {
 		t.Fatalf("健康池应渲染 3 行，实际 %d", len(got.Healthy))
 	}
 	for i, r := range got.Healthy {
-		if r.Cls != "" {
-			t.Errorf("健康池不该带 with-probe（第 %d 行: %q）", i+1, r.Cls)
+		if r.MainBtns != 2 || !r.More {
+			t.Errorf("健康行操作列应为「主操作 + ⋯」两个按钮（第 %d 行：%d 个，more=%v）", i+1, r.MainBtns, r.More)
 		}
-		if r.N != 8 {
-			t.Errorf("健康行槽位应为 8（签到/余额/任务/测试连接/选号/禁用/备注/移除），第 %d 行实际 %d", i+1, r.N)
+		if len(r.MainActions) != 1 || r.MainActions[0] != "pause" {
+			t.Errorf("健康行主操作应为 pause（第 %d 行：%v）", i+1, r.MainActions)
+		}
+		if !r.Hidden {
+			t.Errorf("菜单模板必须默认 hidden（第 %d 行），否则每行都摊着 7 个按钮", i+1)
 		}
 		if r.Probe {
 			t.Errorf("健康账号不该出现探活按钮（第 %d 行）", i+1)
 		}
+		if r.MenuN != len(healthyMenu) {
+			t.Errorf("健康行菜单应有 %d 项，第 %d 行实际 %d（%v）", len(healthyMenu), i+1, r.MenuN, r.MenuActions)
+		}
+		for _, a := range healthyMenu {
+			if !has(r.MenuActions, a) {
+				t.Errorf("健康行菜单缺少 %q（第 %d 行）", a, i+1)
+			}
+		}
 	}
 
+	// 冻结行：主操作是「解冻」，菜单里带「探活」；禁用的号不再给「禁用」
 	if len(got.Frozen) != 3 {
 		t.Fatalf("含冻结账号的池应渲染 3 行，实际 %d", len(got.Frozen))
 	}
 	for i, r := range got.Frozen {
-		if r.Cls != "with-probe" {
-			t.Errorf("有冻结账号时整表都要带 with-probe（第 %d 行: %q）", i+1, r.Cls)
+		if r.Probe != (i > 0) {
+			t.Errorf("探活只能是冻结态专属（第 %d 行 probe=%v）", i+1, r.Probe)
 		}
-		if r.N != 9 {
-			t.Errorf("含冻结账号时每行槽位应为 9，第 %d 行实际 %d（少一个会让 grid 折行、整列错位）", i+1, r.N)
+		if i == 0 {
+			if len(r.MainActions) != 1 || r.MainActions[0] != "pause" {
+				t.Errorf("健康行主操作应为 pause，实际 %v", r.MainActions)
+			}
+			continue
+		}
+		if len(r.MainActions) != 1 || r.MainActions[0] != "revive" {
+			t.Errorf("冻结行主操作应为 revive（第 %d 行：%v）", i+1, r.MainActions)
 		}
 	}
-	if got.Frozen[1].Probe == false {
-		t.Error("禁用账号必须渲染探活按钮")
+	if has(got.Frozen[1].MenuActions, "disable") {
+		t.Error("已禁用账号的菜单里不该再出现「禁用」")
 	}
-	if got.Frozen[2].Probe == false {
-		t.Error("冷却中的账号也必须渲染探活按钮")
-	}
-	if got.Frozen[0].Probe {
-		t.Error("健康账号在有冻结邻居时也不该自己渲染探活")
+	if !has(got.Frozen[2].MenuActions, "disable") {
+		t.Error("冷却中的账号仍应能在菜单里「禁用」")
 	}
 }
 
-// TestActsInnerGridTracks CSS 的轨道数必须和上面对得上：默认 7 列，with-probe 8 列。
-func TestActsInnerGridTracks(t *testing.T) {
+// TestActsMainLayoutCSS 操作列的新布局契约（取代旧的 .acts-inner 固定 8/9 槽 grid）：
+// 主操作 + ⋯ 并排，菜单模板隐藏、弹出层（克隆到 body 的 .acts-menu）fixed 定位。
+func TestActsMainLayoutCSS(t *testing.T) {
 	raw, err := os.ReadFile("index.html")
 	if err != nil {
 		t.Fatalf("read index.html: %v", err)
 	}
-	base := regexp.MustCompile(`\.acts-inner \{ display: grid; grid-template-columns: ([^;]+);`).
-		FindStringSubmatch(string(raw))
-	if base == nil {
-		t.Fatal(".acts-inner grid 规则不见了")
+	html := string(raw)
+	for _, want := range []string{
+		".acts-main { display: flex;",
+		".acts-more { width: 26px;",
+		".acts-menu { position: fixed; z-index: var(--z-overlay);",
+		".acts-menu[hidden] { display: none; }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少操作列样式 %q", want)
+		}
 	}
-	if base[1] != "repeat(4, 54px) 68px repeat(3, 54px)" {
-		t.Errorf("默认轨道应为 8 个槽（签到/余额/任务/测试连接/选号 68px/禁用/备注/移除），实际: %s", base[1])
+	if regexp.MustCompile(`\.acts-inner`).MatchString(html) {
+		t.Error("旧的 .acts-inner 固定槽位规则应已移除")
 	}
-	with := regexp.MustCompile(`\.acts-inner\.with-probe \{ grid-template-columns: ([^;]+);`).
-		FindStringSubmatch(string(raw))
-	if with == nil {
-		t.Fatal(".acts-inner.with-probe 规则不见了 —— 有冻结账号时会缺一列")
+	// 「更多 ▾」通用菜单 + 账号池卡片头里的两个主操作
+	for _, want := range []string{
+		".more { position: relative;",
+		".more[open] > .more-menu { display: flex; }",
+		`id="accMore"`,
+		`id="btnAdd"`,
+		`id="btnCheckinAll"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
 	}
-	if with[1] != "repeat(5, 54px) 68px repeat(3, 54px)" {
-		t.Errorf("with-probe 应为 9 个槽（多一个探活），实际: %s", with[1])
+	// 账号池卡片排到首屏：网关入口卡与到期提醒挪到账号池之后
+	iAcc := strings.Index(html, "<h3>账号池</h3>")
+	iEntry := strings.Index(html, `id="entryGatewayBox"`)
+	iExp := strings.Index(html, `<details class="box exp-box">`)
+	if iAcc < 0 || iEntry < 0 || iExp < 0 {
+		t.Fatal("账号池/网关入口/到期提醒 三块之一不见了")
+	}
+	if !(iAcc < iEntry && iAcc < iExp) {
+		t.Errorf("账号池应排在网关入口与到期提醒之前（acc=%d entry=%d exp=%d）", iAcc, iEntry, iExp)
+	}
+}
+
+// TestAccountsLayoutPolish UI-11 收尾项：
+// 批量条改底部悬浮玻璃胶囊（不遮挡最后一行）、网关入口与模型锁池默认折叠、
+// 分组筛选持久化、危险批量动作带 danger 强确认、弹出菜单支持键盘 ↑↓。
+func TestAccountsLayoutPolish(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		"position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%)",
+		"border-radius: var(--r-pill)",
+		"var(--glow-accent)",
+		"#view-accounts:has(.sel-bar:not([hidden])) .sel-bar + .tbl-wrap { padding-bottom: 64px; }",
+		`<details class="box entry-gateway-box" id="entryGatewayBox">`,
+		`<details class="box">`,
+		`<h3>模型锁池`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	// 网关入口卡必须默认折叠（不带 open 属性）
+	for _, bad := range []string{
+		`<details class="box entry-gateway-box" id="entryGatewayBox" open`,
+	} {
+		if strings.Contains(html, bad) {
+			t.Errorf("网关入口卡不应默认展开：%s", bad)
+		}
+	}
+	for _, want := range []string{
+		"let accGroupFilter = prefGet('accGroup');",
+		"prefSet('accGroup', accGroupFilter);",
+		"async function runSelBatch(actKey, targets, question, danger) {",
+		"danger: !!danger,",
+		"确认？', true);",
+		"ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp'",
+		"t.closest('summary button, summary a')",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
 	}
 }

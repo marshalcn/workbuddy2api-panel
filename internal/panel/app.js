@@ -1120,7 +1120,8 @@ let accRealmFilter = 'all';
 let lastAccountsList = [];
 /* 分组筛选（issue #159）：'' = 全部分组。lastVisibleAccounts 是当前表格真正渲染的行，
    「组内批量」只对它生效——作用域与用户眼前看到的行一致，不会误伤被筛掉的账号。 */
-let accGroupFilter = '';
+/* 分组筛选同样落本机（UI-11 / #160 口径）：首访是「全部分组」，选过一次就记住。 */
+let accGroupFilter = prefGet('accGroup');
 let lastVisibleAccounts = [];
 
 /* 多选（批量暂停 / 恢复选号）：选中集合按 uid 存，跨筛选与 5s 轮询都保留——
@@ -1200,7 +1201,10 @@ function syncGroupFilter() {
   if (!sel) return;
   const groups = [...new Set(lastAccountsList.map(s => s.group).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'zh'));
-  if (lastAccountsList.length && accGroupFilter && !groups.includes(accGroupFilter)) accGroupFilter = '';
+  if (lastAccountsList.length && accGroupFilter && !groups.includes(accGroupFilter)) {
+    accGroupFilter = '';
+    if (typeof prefSet === 'function') prefSet('accGroup', '');
+  }
   setHTML(sel, '<option value="">全部分组</option>' + groups.map(g =>
     '<option value="' + esc(g) + '">' + esc(g) + ' (' +
     lastAccountsList.filter(s => s.group === g).length + ')</option>').join(''));
@@ -1422,29 +1426,35 @@ function renderAccounts(list) {
         '<span class="usage-item usage-rate"><b>' + rate + '</b></span>' +
       '</span></td>' +
       '<td class="num" style="color:var(--ink-3)">' + ago(s.last_success) + '</td>' +
-      '<td class="acts"><div class="acts-inner' + (anyFrozen ? ' with-probe' : '') + '">' + [
+      (function () {
+        // UI-11：行内只留「状态主操作（解冻/恢复选号/暂停选号）+ ⋯ 更多菜单」。
+        // 其余动作收进 .acts-menu 模板（hidden），点 ⋯ 时克隆到 body 弹出。
+        const u = esc(s.uid);
         // 无个人成长体系的账号（企业版 / 静态 API Key）不渲染「签到」「任务」：前者
         // 上游 400「企业账号不支持该操作」，后者 403 growth-only；只留「额度」，点它走
         // /balance，额度由 upstream 的企业口径端点（get-enterprise-user-usage）填充。
-        // 九个动作按固定槽位输出，缺位留空 span —— CSS 用 grid 固定列宽，逐行对齐。
-        // 「探活」单独占一槽（仅封禁态渲染）：它与「解冻」是两个独立动作，若挤在同一
-        // 槽里输出两个按钮，冻结行的列数就与其它行不同，整列又会错位。
-        (personal ?
-          '<button class="xs ghost" data-a="checkin" data-u="' + esc(s.uid) + '"' + (s.checkin_done ? ' title="今日已签到：重复签发不了积分，点击只是重查状态并刷新余额"' : '') + '>' + (s.checkin_done ? '已签' : '签到') + '</button>' : ''),
-        '<button class="xs ghost" data-a="balance" data-u="' + esc(s.uid) + '"' + (s.enterprise ? ' title="刷新企业版已分配额度（上游 get-enterprise-user-usage）"' : '') + '>' + (s.enterprise ? '额度' : '余额') + '</button>',
-        (personal ?
-          '<button class="xs ghost" data-a="tasks" data-u="' + esc(s.uid) + '">任务</button>' : ''),
-        '<button class="xs ghost" data-a="test" data-u="' + esc(s.uid) + '" title="用指定模型发一条最小对话（默认 hi），只做诊断、不改账号池状态">测试连接</button>',
-        (frozen ? '<button class="xs ghost" data-a="probe_ban" data-u="' + esc(s.uid) + '" title="只读探测上游是否已解封：不 revive、不参与选号、不改任何状态">探活</button>'
-                : (anyFrozen ? '' : null)),
-        (frozen ? '<button class="xs primary" data-a="revive" data-u="' + esc(s.uid) + '">解冻</button>'
-                : (s.paused ? '<button class="xs primary" data-a="resume" data-u="' + esc(s.uid) + '">恢复选号</button>'
-                            : '<button class="xs ghost" data-a="pause" data-u="' + esc(s.uid) + '" title="' + (personal ? '退出选号，但照常签到 / 活跃上报 / 保活 / 刷新余额' : '退出选号，但照常保活 / 刷新额度') + '">暂停选号</button>')),
-        (s.disabled ? '' : '<button class="xs ghost" data-a="disable" data-u="' + esc(s.uid) + '">禁用</button>'),
-        '<button class="xs ghost" data-a="remark" data-u="' + esc(s.uid) + '" title="给这个账号起个备注（存服务端，跨浏览器保留）">备注</button>',
-        '<button class="xs ghost danger" data-a="remove" data-u="' + esc(s.uid) + '">移除</button>',
-      ].filter(html => html !== null).map(html => html || '<span class="slot" aria-hidden="true"></span>').join('') +
-      '</div></td></tr>';
+        const primary = frozen
+          ? '<button class="xs primary" data-a="revive" data-u="' + u + '">解冻</button>'
+          : (s.paused
+            ? '<button class="xs primary" data-a="resume" data-u="' + u + '">恢复选号</button>'
+            : '<button class="xs ghost" data-a="pause" data-u="' + u + '" title="' + (personal ? '退出选号，但照常签到 / 活跃上报 / 保活 / 刷新余额' : '退出选号，但照常保活 / 刷新额度') + '">暂停选号</button>');
+        const menuItems = [
+          (personal ?
+            '<button class="xs ghost" data-a="checkin" data-u="' + u + '"' + (s.checkin_done ? ' title="今日已签到：重复签发不了积分，点击只是重查状态并刷新余额"' : '') + '>' + (s.checkin_done ? '已签' : '签到') + '</button>' : ''),
+          '<button class="xs ghost" data-a="balance" data-u="' + u + '"' + (s.enterprise ? ' title="刷新企业版已分配额度（上游 get-enterprise-user-usage）"' : '') + '>' + (s.enterprise ? '额度' : '余额') + '</button>',
+          (personal ?
+            '<button class="xs ghost" data-a="tasks" data-u="' + u + '">任务</button>' : ''),
+          '<button class="xs ghost" data-a="test" data-u="' + u + '" title="用指定模型发一条最小对话（默认 hi），只做诊断、不改账号池状态">测试连接</button>',
+          // 「探活」是冻结态专属（只读探测上游是否已解封），只在冻结行出现。
+          (frozen ? '<button class="xs ghost" data-a="probe_ban" data-u="' + u + '" title="只读探测上游是否已解封：不 revive、不参与选号、不改任何状态">探活</button>' : ''),
+          (s.disabled ? '' : '<button class="xs ghost" data-a="disable" data-u="' + u + '">禁用</button>'),
+          '<button class="xs ghost" data-a="remark" data-u="' + u + '" title="给这个账号起个备注（存服务端，跨浏览器保留）">备注</button>',
+          '<button class="xs ghost danger" data-a="remove" data-u="' + u + '">移除</button>',
+        ].filter(Boolean).join('');
+        return '<td class="acts"><div class="acts-main">' + primary +
+          '<button type="button" class="xs acts-more" data-more="' + u + '" aria-haspopup="menu" aria-expanded="false" aria-label="更多账号操作" title="更多操作">⋯</button>' +
+          '</div><div class="acts-menu" role="menu" hidden>' + menuItems + '</div></td></tr>';
+      })();
   }).join(''));
 }
 
@@ -1970,15 +1980,7 @@ async function runAccTest() {
 if ($('btnAccTestClose')) $('btnAccTestClose').onclick = closeAccTest;
 if ($('btnAccTestRun')) $('btnAccTestRun').onclick = runAccTest;
 
-$('accBody').addEventListener('click', async ev => {
-  // 勾选只翻转集合，不发请求；重画一遍让行高亮、表头全选态与选择条都跟着集合走。
-  const box = ev.target.closest('input[data-acc-sel]');
-  if (box) {
-    if (box.checked) accSel.add(box.dataset.accSel); else accSel.delete(box.dataset.accSel);
-    renderAccounts(lastAccountsList);
-    return;
-  }
-  const b = ev.target.closest('button[data-a]');
+async function runAccAction(b) {
   if (!b) return;
   const u = b.dataset.u, a = b.dataset.a;
   // 行内「备注」打开编辑器（备注 / 分组都存服务端，保存时才提交改动行）：提前返回，
@@ -2049,6 +2051,82 @@ $('accBody').addEventListener('click', async ev => {
     if (a !== 'tasks') invalidatePackages();
     loadOverview(true);
   }
+}
+
+// 行内「⋯ 更多」弹出菜单（UI-11）：模板在行内 .acts-menu[hidden]，打开时克隆到 body，
+// position: fixed（逃出 .tbl-wrap 横向滚动容器与 .box 裁剪），点外面或 Esc 关闭。
+let actsPopEl = null, actsPopBtn = null;
+function closeActsMenu() {
+  if (actsPopEl && actsPopEl.parentNode) actsPopEl.parentNode.removeChild(actsPopEl);
+  if (actsPopBtn) actsPopBtn.setAttribute('aria-expanded', 'false');
+  actsPopEl = null; actsPopBtn = null;
+}
+function toggleActsMenu(btn) {
+  const td = btn.closest('td');
+  const tpl = td ? td.querySelector('.acts-menu') : null;
+  if (!tpl) return;
+  const wasOpen = actsPopBtn === btn;
+  closeActsMenu();
+  if (wasOpen) return;
+  const pop = document.createElement('div');
+  pop.className = 'acts-menu acts-pop';
+  pop.setAttribute('role', 'menu');
+  pop.innerHTML = tpl.innerHTML;
+  document.body.appendChild(pop);
+  pop.addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-a]');
+    if (!b) return;
+    closeActsMenu();
+    runAccAction(b);
+  });
+  // 键盘 ↑/↓ 在菜单项间移动焦点（Enter/Space 天然触发按钮，Esc 由全局监听关菜单）
+  pop.addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+    const items = [...pop.querySelectorAll('button[data-a]')];
+    if (!items.length) return;
+    ev.preventDefault();
+    const cur = items.indexOf(document.activeElement);
+    const step = ev.key === 'ArrowDown' ? 1 : -1;
+    const next = cur < 0 ? 0 : (cur + step + items.length) % items.length;
+    const el = items[next];
+    if (el && el.focus) { try { el.focus(); } catch (_) {} }
+  });
+  const r = btn.getBoundingClientRect();
+  const mw = 150, est = pop.children.length * 32 + 14;
+  const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+  const left = Math.min(Math.max(8, r.right - mw), vw - mw - 8);
+  let top = r.bottom + 6;
+  if (top + est > vh - 8) top = Math.max(8, r.top - est - 6);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+  pop.style.minWidth = mw + 'px';
+  actsPopEl = pop; actsPopBtn = btn;
+  btn.setAttribute('aria-expanded', 'true');
+  const first = pop.querySelector('button');
+  if (first && first.focus) { try { first.focus(); } catch (_) {} }
+}
+try {
+  document.addEventListener('click', ev => {
+    if (!actsPopEl) return;
+    const t = ev.target;
+    if (actsPopEl.contains(t)) return;
+    if (t && t.closest && t.closest('button[data-more]')) return; // 交给 accBody 处理器切换
+    closeActsMenu();
+  });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && actsPopEl) closeActsMenu(); });
+} catch (_) { /* 单测桩环境忽略 */ }
+
+$('accBody').addEventListener('click', ev => {
+  // 勾选只翻转集合，不发请求；重画一遍让行高亮、表头全选态与选择条都跟着集合走。
+  const box = ev.target.closest('input[data-acc-sel]');
+  if (box) {
+    if (box.checked) accSel.add(box.dataset.accSel); else accSel.delete(box.dataset.accSel);
+    renderAccounts(lastAccountsList);
+    return;
+  }
+  const moreBtn = ev.target.closest('button[data-more]');
+  if (moreBtn) { toggleActsMenu(moreBtn); return; }
+  runAccAction(ev.target.closest('button[data-a]'));
 });
 
 $('btnCheckinAll').onclick = async () => {
@@ -2172,6 +2250,7 @@ if (usCreditStatsEl && typeof usCreditStatsEl.addEventListener === 'function') {
 }if ($('accGroupFilter')) {
   $('accGroupFilter').onchange = () => {
     accGroupFilter = $('accGroupFilter').value;
+    prefSet('accGroup', accGroupFilter);
     renderAccounts(lastAccountsList);
   };
 }
@@ -2237,12 +2316,13 @@ const SEL_ACT = {
   resume: { verb: '恢复选号', ok: s => s.paused && !s.disabled },
 };
 
-async function runSelBatch(actKey, targets, question) {
+async function runSelBatch(actKey, targets, question, danger) {
   if (!targets.length) { toast('没有需要「' + SEL_ACT[actKey].verb + '」的账号', 'warn'); return; }
   const okBatch = await confirmDlg({
     title: '批量' + SEL_ACT[actKey].verb + '？',
     body: String(question || ''),
     confirmText: SEL_ACT[actKey].verb,
+    danger: !!danger,
   });
   if (!okBatch) return;
   let ok = 0;
@@ -2291,7 +2371,7 @@ if ($('accSelBar')) {
       await runSelBatch('pause', targets,
         '将暂停其余 ' + targets.length + ' 个账号' + (tOut ? '（其中 ' + tOut + ' 个不在当前视图）' : '') +
         '，池内只剩 ' + keepLive + ' 个账号参与选号。' +
-        '\n被暂停的号仍照常签到 / 保活 / 刷新余额，随时可勾选后点「恢复选号」撤销。确认？');
+        '\n被暂停的号仍照常签到 / 保活 / 刷新余额，随时可勾选后点「恢复选号」撤销。确认？', true);
     }
   });
 }
@@ -11159,6 +11239,28 @@ if ($('btnAcGen')) $('btnAcGen').onclick = () => genAgentConfig();
 if ($('acClient')) $('acClient').onchange = () => genAgentConfig();
 pkBindRealm();
 pkBindExpiry();
+
+/* 「更多 ▾」折叠菜单（details.more，UI-11）：点菜单项 / 点外面 / Esc 都收起。 */
+(function initMoreMenus() {
+  try {
+    document.addEventListener('click', ev => {
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      const item = t.closest('.more-menu button');
+      if (item) { const d = item.closest('details.more'); if (d) d.open = false; return; }
+      document.querySelectorAll('details.more[open]').forEach(d => { if (!d.contains(t)) d.open = false; });
+    });
+    document.addEventListener('keydown', ev => {
+      if (ev.key !== 'Escape') return;
+      document.querySelectorAll('details.more[open]').forEach(d => { d.open = false; });
+    });
+    // summary 里的按钮/链接（如网关入口卡的「刷新概览」）只跑自己的动作，不连带展开/收起
+    document.addEventListener('click', ev => {
+      const t = ev.target;
+      if (t && t.closest && t.closest('summary button, summary a')) ev.preventDefault();
+    });
+  } catch (_) { /* 单测桩环境忽略 */ }
+})();
 
 /* ── 命令面板（UI-18）：⌘/Ctrl+K ─────────────────────────────────────
  * 只用已加载的数据（TITLES / lastAccountsList / mdAll），不新增后端接口。

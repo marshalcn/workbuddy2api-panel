@@ -639,8 +639,17 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
    .sel-bar 平时带 hidden，而 display:flex 会盖掉 UA 的 display:none，所以显式再关一次。 */
 #view-accounts .acc .sel { width: 30px; min-width: 30px; padding: 0 0 0 12px; text-align: center; }
 #view-accounts .acc tbody tr.sel-on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
-#view-accounts .sel-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px 0; }
+#view-accounts .sel-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: var(--z-tip);
+  max-width: min(760px, calc(100vw - 24px)); padding: 8px 12px; border-radius: var(--r-pill);
+  background: var(--glass-raise); border: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), 0 0 0 1px var(--glow-accent), inset 0 1px 0 var(--glass-hi); }
 #view-accounts .sel-bar[hidden] { display: none; }
+/* 选择条悬浮在底部：给表格尾部留出等价空白，避免盖住最后一行 */
+#view-accounts:has(.sel-bar:not([hidden])) .sel-bar + .tbl-wrap { padding-bottom: 64px; }
+/* summary 里的按钮/链接只执行自己的动作，不连带折叠/展开（CSP 禁内联 handler，走委托） */
 .acc .efs { min-width: 150px; }
 .acc .efs .tag { margin: 1px 0; }
 .acc.md { min-width: 640px; }
@@ -724,9 +733,22 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .acts { display: flex; gap: 5px; justify-content: flex-end; white-space: nowrap; }
 .acts button { padding: 3.5px 8px; font-size: 12px; white-space: nowrap; flex: none; }
 td.acts { display: table-cell; vertical-align: middle; text-align: right; }
-.acts-inner { display: grid; grid-template-columns: repeat(4, 54px) 68px repeat(3, 54px); gap: 5px; justify-content: end; align-items: center; }
-.acts-inner.with-probe { grid-template-columns: repeat(5, 54px) 68px repeat(3, 54px); }
-.acts-inner button { width: 100%; height: 26px; box-sizing: border-box; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
+/* 行内动作（UI-11）：常态只留 1 个主操作 + 「⋯」更多菜单，其余 6~7 个动作
+   收进弹出层，不再每行铺 8~9 个按钮。菜单模板留在行内（.acts-menu[hidden]），
+   打开时由 toggleActsMenu 克隆到 body 弹出（#actsPop，position: fixed，逃出
+   表格滚动容器的裁剪）。 */
+.acts-main { display: flex; gap: 5px; align-items: center; justify-content: flex-end; }
+.acts-main button { height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
+.acts-main > button:not(.acts-more) { padding: 0 10px; }
+.acts-more { width: 26px; padding: 0; font-weight: 700; letter-spacing: .06em; line-height: 1; }
+.acts-menu { position: fixed; z-index: var(--z-overlay); min-width: 150px; padding: 6px;
+  display: flex; flex-direction: column; gap: 4px; border-radius: var(--r-md);
+  background: var(--glass-raise); border: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); }
+.acts-menu[hidden] { display: none; }
+.acts-menu button { width: 100%; text-align: left; justify-content: flex-start; }
 
 .empty { padding: 40px 20px; text-align: center; color: var(--ink-3); }
 .empty .big { font-size: 14px; color: var(--ink-2); margin-bottom: 6px; }
@@ -907,6 +929,8 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   .acts button::after { content: ''; position: absolute; inset: -3px; }
   .topbar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .dlg { padding-bottom: env(safe-area-inset-bottom); }
+  .more > summary { min-height: 36px; }
+  #view-accounts .sel-bar { bottom: 12px; border-radius: var(--r-lg); }
   input, select, textarea { font-size: 16px; }
   .veil.on { align-items: flex-end; padding: 0; }
   .dlg { width: 100% !important; max-width: 100% !important; max-height: 92vh; border-radius: 16px 16px 0 0; }
@@ -1776,6 +1800,23 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
   -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
   box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); }
+/* 「更多 ▾」折叠菜单（details.more）：账号池卡片头与各工具栏共用。 */
+.more { position: relative; flex: none; }
+.more > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); font-size: 12.5px; white-space: nowrap; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: '▾'; font-size: 10px; color: var(--ink-3); }
+.more[open] > summary { border-color: var(--accent); }
+.more > .more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-tip);
+  display: none; min-width: 156px; max-width: min(300px, calc(100vw - 24px)); padding: 6px;
+  flex-direction: column; gap: 4px; border-radius: var(--r-md);
+  background: var(--glass-raise); border: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); }
+.more[open] > .more-menu { display: flex; }
+.more > .more-menu button { width: 100%; text-align: left; justify-content: flex-start; }
 /* 单行工具栏：筛选放左、动作放右；溢出项收进「更多 ▾」弹出层。 */
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 18px;
   border-bottom: 1px solid var(--line-soft); }
@@ -1985,19 +2026,79 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </div>
       </div>
 
-      <!-- 入口化双域卡片与默认域控制卡（entry.js 渲染，数据来自 /panel/api/gateway/overview） -->
-      <div class="box entry-gateway-box" id="entryGatewayBox">
+      <div class="box">
         <header>
+          <h3>账号池</h3>
+          <span class="vtabs" id="accRealmTabs">
+            <button type="button" data-realm="all" class="on">全部<span class="cnt" id="accCntAll">0</span></button>
+            <button type="button" data-realm="cn">国内版<span class="cnt" id="accCntCn">0</span></button>
+            <button type="button" data-realm="global">国际版<span class="cnt" id="accCntGlobal">0</span></button>
+          </span>
+          <span class="grow"></span>
+          <span class="note" id="accNote"></span>
+          <!-- 分组筛选（issue #159）：账号的分组标签是服务端字段，这里只做筛选；
+               组内批量按钮平时隐藏，选了某一组才出现——避免「以为在操作整池」。 -->
+          <select id="accGroupFilter" class="xs" aria-label="按分组筛选"><option value="">全部分组</option></select>
+          <!-- 鉴权状态筛选（issue #338）：取值是服务端 auth_state 枚举，与 /healthz 的
+               reauth_required 同一判据——「6 个待重登」得能一键筛出是哪 6 个。 -->
+          <select id="accStateFilter" class="xs" aria-label="按鉴权状态筛选"><option value="">全部状态</option></select>
+          <span id="accGroupActions" hidden>
+            <button class="xs" type="button" data-gact="checkin">组内签到</button>
+            <button class="xs" type="button" data-gact="pause">组内暂停选号</button>
+            <button class="xs" type="button" data-gact="resume">组内恢复选号</button>
+          </span>
+          <button class="xs" id="btnCheckinAll">全部签到</button>
+          <button type="button" class="xs primary" id="btnAdd" title="添加账号" aria-label="添加账号">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><path d="M8 3.5v9M3.5 8h9"/></svg>添加账号</button>
+          <details class="more" id="accMore">
+            <summary title="更多账号操作">更多</summary>
+            <div class="more-menu">
+              <button class="xs" id="btnRemarks" title="批量编辑账号备注与分组（都存服务端 state.json，跨浏览器保留）">备注 / 分组</button>
+              <button class="xs" id="btnAccExport" title="导出全部账号凭证（JSON，含 token，可直接导入另一个实例；不含暂停/禁用/分组这类运行态）">导出账号</button>
+              <button class="xs" id="btnAccStateCsv" title="导出当前筛选视图的账号状态清单（CSV，不含任何 token；派活/对账/发群里用）">导出状态清单</button>
+              <button class="xs" id="btnTravelAll">旅行巡检</button>
+              <button class="xs" id="btnActivityAll">活跃上报</button>
+              <button class="xs" id="btnKeepaliveAll">全部保活</button>
+              <button class="xs" id="btnTokenUnit" title="切换用量数字的计量单位：英文缩写（k/m/b）或中文数量级（万/亿/万亿/亿亿）。只影响显示，不影响数据。">单位：英文</button>
+            </div>
+          </details>
+        </header>
+        <!-- 多选批量：只在勾选了账号时出现。作用域是勾选集合（跨筛选保留），
+             与「组内批量」（按当前分组）不是一回事，文案各自写明。 -->
+        <div id="accSelBar" class="sel-bar" hidden>
+          <span id="accSelCnt" class="note">已选 0 个</span>
+          <button class="xs" type="button" data-sact="pause" title="把勾选的账号移出选号候选；签到 / 保活 / 余额刷新照常">暂停选号</button>
+          <button class="xs" type="button" data-sact="resume" title="把勾选的账号放回选号候选">恢复选号</button>
+          <button class="xs" type="button" data-sact="keep" title="把整池里其余账号全部暂停，只留勾选的号参与选号（会二次确认）">只留已选，其余暂停</button>
+          <button class="xs ghost" type="button" data-sact="clear">取消选择</button>
+        </div>
+        <div class="tbl-wrap">
+        <table class="acc">
+          <thead><tr>
+            <th class="mark" aria-hidden="true"></th>
+            <th class="sel"><input type="checkbox" id="accSelAll" aria-label="全选当前视图"></th>
+            <th>账号</th><th>状态</th><th>积分</th>
+            <th>成功 / 失败</th><th>在途</th><th>用量</th><th>最近成功</th><th class="c-acts"></th>
+          </tr></thead>
+          <tbody id="accBody"></tbody>
+        </table>
+        </div>
+      </div>
+
+      <!-- 入口化双域卡片与默认域控制卡（entry.js 渲染，数据来自 /panel/api/gateway/overview） -->
+      <details class="box entry-gateway-box" id="entryGatewayBox">
+        <summary class="box-sum">
+          <span class="sum-chev" aria-hidden="true">▸</span>
           <h3>网关入口与双域概览 <span class="hint">入口密钥按域隔离 · 默认域热生效</span></h3>
           <span class="grow"></span>
           <span class="note" id="entryCurrentRealmBadge">当前视图：全部</span>
           <button type="button" class="xs" id="entryOverviewRefresh" title="刷新分域概览">刷新概览</button>
-        </header>
+        </summary>
         <div class="pad">
           <div id="entryRealmCards"><div class="entry-loading">读取网关分域概览中…</div></div>
           <div id="entryDefaultCard"></div>
         </div>
-      </div>
+      </details>
 
       <!-- 到期提醒：数据取 /overview 的 credits_expiry_buckets（签到与余额后台刷新
            按自然日聚合后写入 state.json），打开页面零上游请求。默认折叠收起，需要时再展开。 -->
@@ -2031,68 +2132,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </details>
       </details>
 
-      <div class="box">
-        <header>
-          <h3>账号池</h3>
-          <span class="vtabs" id="accRealmTabs">
-            <button type="button" data-realm="all" class="on">全部<span class="cnt" id="accCntAll">0</span></button>
-            <button type="button" data-realm="cn">国内版<span class="cnt" id="accCntCn">0</span></button>
-            <button type="button" data-realm="global">国际版<span class="cnt" id="accCntGlobal">0</span></button>
-          </span>
-          <span class="grow"></span>
-          <span class="note" id="accNote"></span>
-          <!-- 分组筛选（issue #159）：账号的分组标签是服务端字段，这里只做筛选；
-               组内批量按钮平时隐藏，选了某一组才出现——避免「以为在操作整池」。 -->
-          <select id="accGroupFilter" class="xs" aria-label="按分组筛选"><option value="">全部分组</option></select>
-          <!-- 鉴权状态筛选（issue #338）：取值是服务端 auth_state 枚举，与 /healthz 的
-               reauth_required 同一判据——「6 个待重登」得能一键筛出是哪 6 个。 -->
-          <select id="accStateFilter" class="xs" aria-label="按鉴权状态筛选"><option value="">全部状态</option></select>
-          <span id="accGroupActions" hidden>
-            <button class="xs" type="button" data-gact="checkin">组内签到</button>
-            <button class="xs" type="button" data-gact="pause">组内暂停选号</button>
-            <button class="xs" type="button" data-gact="resume">组内恢复选号</button>
-          </span>
-          <button class="xs" id="btnRemarks" title="批量编辑账号备注与分组（都存服务端 state.json，跨浏览器保留）">备注 / 分组</button>
-          <button class="xs" id="btnAccExport" title="导出全部账号凭证（JSON，含 token，可直接导入另一个实例；不含暂停/禁用/分组这类运行态）">导出账号</button>
-          <button class="xs" id="btnAccStateCsv" title="导出当前筛选视图的账号状态清单（CSV，不含任何 token；派活/对账/发群里用）">导出状态清单</button>
-          <button class="xs" id="btnCheckinAll">全部签到</button>
-          <button class="xs" id="btnTravelAll">旅行巡检</button>
-          <button class="xs" id="btnActivityAll">活跃上报</button>
-          <button class="xs" id="btnKeepaliveAll">全部保活</button>
-          <button class="xs" id="btnTokenUnit" title="切换用量数字的计量单位：英文缩写（k/m/b）或中文数量级（万/亿/万亿/亿亿）。只影响显示，不影响数据。">单位：英文</button>
-          <button type="button" class="xs primary" id="btnAdd" title="添加账号" aria-label="添加账号">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><path d="M8 3.5v9M3.5 8h9"/></svg>添加账号</button>
-        </header>
-        <!-- 多选批量：只在勾选了账号时出现。作用域是勾选集合（跨筛选保留），
-             与「组内批量」（按当前分组）不是一回事，文案各自写明。 -->
-        <div id="accSelBar" class="sel-bar" hidden>
-          <span id="accSelCnt" class="note">已选 0 个</span>
-          <button class="xs" type="button" data-sact="pause" title="把勾选的账号移出选号候选；签到 / 保活 / 余额刷新照常">暂停选号</button>
-          <button class="xs" type="button" data-sact="resume" title="把勾选的账号放回选号候选">恢复选号</button>
-          <button class="xs" type="button" data-sact="keep" title="把整池里其余账号全部暂停，只留勾选的号参与选号（会二次确认）">只留已选，其余暂停</button>
-          <button class="xs ghost" type="button" data-sact="clear">取消选择</button>
-        </div>
-        <div class="tbl-wrap">
-        <table class="acc">
-          <thead><tr>
-            <th class="mark" aria-hidden="true"></th>
-            <th class="sel"><input type="checkbox" id="accSelAll" aria-label="全选当前视图"></th>
-            <th>账号</th><th>状态</th><th>积分</th>
-            <th>成功 / 失败</th><th>在途</th><th>用量</th><th>最近成功</th><th class="c-acts"></th>
-          </tr></thead>
-          <tbody id="accBody"></tbody>
-        </table>
-        </div>
-      </div>
-
       <!-- 模型锁池：账号池回答「哪些号不能用」，这张表回答「哪些模型不能用、还要锁多久」。
            数据来自 /panel/api/overview 的 model_locks（与 /status 同源，无锁时为 null）。 -->
-      <div class="box">
-        <header>
+      <details class="box">
+        <summary class="box-sum">
+          <span class="sum-chev" aria-hidden="true">▸</span>
           <h3>模型锁池 <span class="hint">哪些模型不能用、还要锁多久</span></h3>
           <span class="grow"></span>
           <span class="note" id="mlNote"></span>
-        </header>
+        </summary>
         <div class="tbl-wrap">
         <table class="acc">
           <thead><tr>
@@ -2102,7 +2150,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <tbody id="mlBody"></tbody>
         </table>
         </div>
-      </div>
+      </details>
     </section>
 
     <section class="view" id="view-proxies" hidden>
