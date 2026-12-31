@@ -53,6 +53,7 @@ assert.ok(s >= 0 && e > s, 'account response block not found');
 const els = {};
 const mkEl = id => ({ id, value: '', textContent: '', hidden: true, innerHTML: '', disabled: false,
   style: {}, className: '', classList: { on: false, add(c) { if (c === 'on') this.on = true; }, remove(c) { if (c === 'on') this.on = false; } },
+  setAttribute() {}, removeAttribute() {}, querySelector: () => null,
   addEventListener(type, fn) { this._click = fn; } });
 const ids = ['accTestVeil','accTestWho','accTestModel','accTestModelManual','accTestMessage','accTestModelHint','accTestResult','btnAccTestRun','btnAccTestClose'];
 ids.forEach(id => els[id] = mkEl(id));
@@ -69,6 +70,7 @@ const ctx = {
   mdNormalizeModel: m => Object.assign({}, m),
   fmtLocalDateTime: x => x,
   toast: (msg, sev) => { calls.push('toast:' + sev + ':' + msg); },
+  openVeil: v => v && v.classList.add('on'), closeVeil: v => v && v.classList.remove('on'),
   $: id => els[id] || (els[id] = mkEl(id)),
   api: async (path, opts) => {
     calls.push(path);

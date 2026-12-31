@@ -804,13 +804,28 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 /* ── Toast ───────────────────────────────────────────────────────── */
 #toasts { position: fixed; right: 20px; bottom: 20px; z-index: var(--z-toast); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .tst {
+  display: flex; align-items: center; gap: 10px;
   background: var(--glass-raise); border: 1px solid var(--glass-line); border-left: 3px solid var(--ink-3);
   backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
   -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
-  border-radius: 10px; padding: 10px 15px; font-size: 13px;
+  border-radius: 10px; padding: 10px 12px 10px 15px; font-size: 13px;
   box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); max-width: 380px;
 }
+.tst-msg { min-width: 0; overflow-wrap: anywhere; }
+.tst-act { flex: none; height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+.tst-x { flex: none; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--ink-3); border-radius: 5px; }
+.tst-x:hover:not(:disabled) { background: var(--surface-2); border: 0; color: var(--ink); }
 .tst.ok { border-left-color: var(--ok); } .tst.err { border-left-color: var(--bad); }
+.tst.warn { border-left-color: var(--warn); }
+
+/* 确认弹窗（UI-07）：替代原生 confirm/alert，危险操作默认把焦点放在「取消」上 */
+.dlg-sm { width: 420px; }
+.confirm-body { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); overflow-wrap: anywhere; }
+.confirm-body b, .confirm-body strong { color: var(--ink); }
+.confirm-body ul { margin: 8px 0 0; padding-left: 18px; }
+.confirm-body li { margin: 2px 0; }
+.dlg footer button.danger-primary { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+.dlg footer button.danger-primary:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); filter: brightness(1.08); }
 
 /* 手机版（≤760px）：导航 = 左侧抽屉（桌面隐藏） */
 #btnNav { display: none; }
@@ -1469,7 +1484,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
     color: var(--ink-3); font: 550 12px var(--sans); cursor: pointer; white-space: nowrap;
   }
   .seg button:hover:not(:disabled) { border: none; color: var(--ink); }
-  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink);
+  .seg button.on, .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink);
     box-shadow: 0 1px 3px rgba(0,0,0,.18); }
 
 .acc td.fl { line-height: 1.35; }
@@ -1691,6 +1706,53 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 @media (max-width: 760px) {
   .event-key-summary { margin: 0 10px 6px; }
 }
+/* ── 组件基座（UI-04）：.glass / .toolbar / .dt / .empty / .sk ──────────
+   后续逐页改造消费这些类；旧的 .box/.fbar/.acc 在过渡期保留（既有测试钉住了它们）。 */
+.glass { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius);
+  backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-panel); }
+.glass-raise { background: var(--glass-raise); border: 1px solid var(--glass-line); border-radius: var(--radius);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); }
+/* 单行工具栏：筛选放左、动作放右；溢出项收进「更多 ▾」弹出层。 */
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft); }
+.toolbar > .grow { flex: 1 1 auto; }
+.toolbar .more { position: relative; flex: none; }
+.toolbar .more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-tip);
+  min-width: 180px; max-width: min(300px, calc(100vw - 24px)); padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; border-radius: var(--r-md);
+  background: var(--glass-raise); border: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur-float)) saturate(var(--glass-sat));
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--glass-hi); }
+.toolbar .more-menu[hidden] { display: none; }
+.toolbar .more-menu button { text-align: left; justify-content: flex-start; }
+/* 数据表基座：sticky 表头（只这一层模糊）、行高 40px、数字等宽右对齐。 */
+.dt-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+.dt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dt th { position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600; font-size: 11.5px;
+  color: var(--ink-3); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  background: var(--glass-panel); backdrop-filter: blur(var(--glass-blur-panel));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel)); }
+.dt td { padding: 8px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.dt th.num, .dt td.num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.dt-sm { min-width: 640px; } .dt-md { min-width: 960px; }
+.dt-lg { min-width: 1280px; } .dt-xl { min-width: 1480px; }
+/* 空状态：图标 + 标题 + 说明 + 主操作（.empty 已有，这里只补图标与按钮间距）。 */
+.empty-ico { display: block; width: 36px; height: 36px; margin: 0 auto 10px; opacity: .5; }
+.empty .empty-act { margin-top: 12px; }
+/* 骨架屏：首次加载（≥300ms 才显示，避免快请求闪烁）。 */
+.sk { display: block; border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--surface-2) 25%, color-mix(in srgb, var(--surface-2) 60%, var(--line)) 37%, var(--surface-2) 63%);
+  background-size: 400% 100%; animation: sk-shine 1.4s ease-in-out infinite; }
+.sk-line { height: 12px; margin: 8px 0; }
+.sk-row { height: 34px; margin: 6px 0; }
+.sk-card { height: 88px; margin-bottom: 12px; }
+@keyframes sk-shine { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
 </style>
 </head>
 <body>
@@ -3518,11 +3580,28 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   </div>
 </div>
 
+<!-- 通用确认弹窗（UI-07）：替代原生 confirm/alert —— 危险色、后果说明、键盘可关 -->
+<div class="veil" id="confirmVeil" data-static="1">
+  <div class="dlg dlg-sm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <header>
+      <h3 id="confirmTitle">确认操作</h3>
+    </header>
+    <div class="body">
+      <div id="confirmBody" class="confirm-body"></div>
+    </div>
+    <footer>
+      <span class="grow"></span>
+      <button type="button" id="btnConfirmCancel">取消</button>
+      <button type="button" id="btnConfirmOk" class="primary">确认</button>
+    </footer>
+  </div>
+</div>
+
 <!-- 积分任务 -->
 <div class="veil" id="taskVeil">
-  <div class="dlg" style="width:940px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle" style="width:940px">
     <header>
-      <h3>账号任务 <span class="hint" id="taskWho"></span></h3>
+      <h3 id="taskDlgTitle">账号任务 <span class="hint" id="taskWho"></span></h3>
       <div class="hint">操作随账号能力开放；「领取」仅在进度达标后可用。</div>
     </header>
     <div class="body">
@@ -3551,9 +3630,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 添加账号 -->
 <div class="veil" id="addVeil">
-  <div class="dlg">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="addDlgTitle">
     <header>
-      <h3>添加账号</h3>
+      <h3 id="addDlgTitle">添加账号</h3>
       <div class="tabs" id="addTabs">
         <button class="tab on" data-tab="login">浏览器登录</button>
         <button class="tab" data-tab="import">导入 JSON</button>
@@ -3622,9 +3701,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 密钥 -->
 <div class="veil" id="keyVeil" data-lock="1">
-  <div class="dlg" style="width:420px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="keyDlgTitle" style="width:420px">
     <header>
-      <h3>需要访问密钥</h3>
+      <h3 id="keyDlgTitle">需要访问密钥</h3>
       <div class="hint">该网关已启用 api_key 鉴权，请输入 config.json 中的密钥。</div>
     </header>
     <div class="body">
@@ -3643,9 +3722,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 <!-- 请求上下文：从请求事件日志点行打开。内容可能很长，交给 .dlg .body 滚动，
      不挤占表格高度（原来内嵌展开会把整张表往下推）。 -->
 <div class="veil" id="evCtxVeil">
-  <div class="dlg" style="width:880px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="evCtxDlgTitle" style="width:880px">
     <header>
-      <h3>请求上下文</h3>
+      <h3 id="evCtxDlgTitle">请求上下文</h3>
       <div class="hint" id="evCtxHint"></div>
     </header>
     <div class="body" id="evCtxBody"></div>
@@ -3658,9 +3737,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 账号备注与分组（都存服务端 state.json）；账号池与用量两个视图同步显示 -->
 <div class="veil" id="remarkVeil">
-  <div class="dlg" style="width:760px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="remarkDlgTitle" style="width:760px">
     <header>
-      <h3>账号备注与分组</h3>
+      <h3 id="remarkDlgTitle">账号备注与分组</h3>
       <div class="hint">备注与分组都存服务端（state.json），换浏览器 / 清缓存都保留；账号池与用量页会同时显示「备注 + 原昵称」。留空即清除该账号的备注或分组。<br>
         分组用于账号池按组筛选与组内批量操作。两者都不参与选号 / 计费 / 鉴权；只提交改动过的行。<br>
         旧版本机备注（localStorage: wb2api.remarks.v1）如有残留，可在下方逐条上传到服务端。</div>
@@ -3679,9 +3758,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 账号响应测试：选择账号所属域模型，默认发 hi，只做旁路诊断 -->
 <div class="veil" id="accTestVeil">
-  <div class="dlg" style="width:540px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accTestDlgTitle" style="width:540px">
     <header>
-      <h3>账号响应测试</h3>
+      <h3 id="accTestDlgTitle">账号响应测试</h3>
       <div class="hint" id="accTestWho">—</div>
     </header>
     <div class="body">
@@ -3706,9 +3785,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 开学季券码 -->
 <div class="veil" id="vcVeil">
-  <div class="dlg">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="vcDlgTitle">
     <header>
-      <h3>开学季 · 我的券码</h3>
+      <h3 id="vcDlgTitle">开学季 · 我的券码</h3>
       <div class="hint">抽奖抽中的第三方券（KFC / 瑞幸 / 酷狗等），券码到店到对应app/小程序兑换。</div>
     </header>
     <div class="body" id="vcBody"></div>
@@ -3724,7 +3803,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 <!-- >>> modelrules-dlg -->
 <!-- 模型规则编辑：一批模型的黑/白名单，挂到账号上生效。 -->
 <div class="veil" id="ruleVeil">
-  <div class="dlg" style="width:820px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ruleTitle" style="width:820px">
     <header>
       <h3 id="ruleTitle">新建规则</h3>
     </header>
@@ -3758,7 +3837,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 账号挂规则：勾选要应用的规则集合，整体替换 -->
 <div class="veil" id="accRuleVeil">
-  <div class="dlg" style="width:520px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accRuleTitle" style="width:520px">
     <header>
       <h3 id="accRuleTitle">配置规则</h3>
       <div class="hint">可挂多条，黑名单优先；全不勾 = 不受限制。</div>
@@ -3774,7 +3853,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 按规则批量挂账号：规则卡片上的「应用」，一次勾一批账号（账号多的池子用） -->
 <div class="veil" id="accPickVeil">
-  <div class="dlg" style="width:620px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accPickTitle" style="width:620px">
     <header>
       <h3 id="accPickTitle">应用规则</h3>
       <div class="hint">勾上＝挂这条规则，取消＝摘掉；账号原有的其它规则不受影响。</div>
@@ -3802,7 +3881,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 <!-- >>> modellimits-dlg -->
 <!-- 限流编辑：一个 (域, 模型) 的配额与降级链；弹窗里可以直接预览推算结果。 -->
 <div class="veil" id="mrlVeil">
-  <div class="dlg" style="width:720px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mrlDlgTitle" style="width:720px">
     <header>
       <h3 id="mrlDlgTitle">设置限流</h3>
       <div class="hint" id="mrlDlgSub"></div>

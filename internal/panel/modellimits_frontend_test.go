@@ -360,7 +360,7 @@ func TestModelLimitsResetWiring(t *testing.T) {
 		"function resetMrlPolicy(",
 		"JSON.stringify({ op: 'reset' })",
 		"$('btnMrlReset').addEventListener('click'",
-		"confirm(",
+		"confirmDlg(",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("app.js 的 modellimits 块缺少 %s", want)

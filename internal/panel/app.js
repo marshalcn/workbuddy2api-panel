@@ -44,6 +44,8 @@ let usDsRefIdx = 0;
 let reqRangeState = null; // 请求记录的时间范围（用量页的见 trangeState）
 
 const $ = id => document.getElementById(id);
+// 弹窗栈（openVeil/closeVeil 维护）：Esc 只关最上层；模块级声明放顶部避开 TDZ。
+const veilStack = [];
 
 /* ── 入口化全局视图桥接（#13）──────────────────────────────────────────
    entry.js 持有 currentRealm（'all' | 'cn' | 'global'，URL ?realm= + localStorage
@@ -209,7 +211,12 @@ if (btnNav && navScrim) {
   btnNav.onclick = () => navSet(!navEl.classList.contains('open'));
   navScrim.onclick = () => navSet(false);
 }
-addEventListener('keydown', e => { if (e.key === 'Escape') navSet(false); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  // 有弹窗打开时 Esc 归弹窗基座处理（openVeil），只有无浮层才关移动端导航。
+  if (typeof topVeil === 'function' && topVeil()) return;
+  navSet(false);
+});
 
 /* ── 桌面侧栏收起（≥761px 图标栏） ────────────────────────────────────
    按钮 #btnNavCollapse 只在桌面显示；≤760px 由 CSS 隐藏、收起类名也被媒体查询隔离，
@@ -282,12 +289,188 @@ async function api(path, opts = {}) {
   if (!r.ok) { const e = new Error(d.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
   return d;
 }
-function toast(msg, cls) {
+/* toast 队列（UI-05）：最多 4 条；ok 2.4s / warn 4.2s / err 不自动消失（需手动关或点动作）；
+ * hover 暂停计时；第三参可传 { action: { label, onClick }, sticky } 支持「撤销 / 重试」。
+ * 向后兼容旧调用 toast(msg, cls)。 */
+const TOAST_MAX = 4;
+function toast(msg, cls, opts) {
+  const host = $('toasts');
+  if (!host || typeof document.createElement !== 'function') return null;
+  opts = opts || {};
+  const kind = cls === 'err' ? 'err' : cls === 'warn' ? 'warn' : cls === 'ok' ? 'ok' : '';
+  while (host.children && host.children.length >= TOAST_MAX) host.removeChild(host.firstElementChild);
   const el = document.createElement('div');
-  el.className = 'tst ' + (cls || '');
-  el.textContent = msg;
-  $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), 3600);
+  el.className = 'tst' + (kind ? ' ' + kind : '');
+  el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  const text = document.createElement('span');
+  text.className = 'tst-msg';
+  text.textContent = msg;
+  el.appendChild(text);
+  function dismiss() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }
+  if (opts.action && opts.action.label) {
+    const act = document.createElement('button');
+    act.type = 'button';
+    act.className = 'tst-act';
+    act.textContent = opts.action.label;
+    act.onclick = () => { try { if (typeof opts.action.onClick === 'function') opts.action.onClick(); } finally { dismiss(); } };
+    el.appendChild(act);
+  }
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.className = 'tst-x';
+  x.setAttribute('aria-label', '关闭提示');
+  x.textContent = '×';
+  x.onclick = dismiss;
+  el.appendChild(x);
+  let timer = null;
+  if (!(opts.sticky || kind === 'err')) {
+    const life = kind === 'warn' ? 4200 : 2400;
+    timer = setTimeout(dismiss, life);
+    if (typeof el.addEventListener === 'function') {
+      el.addEventListener('mouseenter', () => { if (timer) { clearTimeout(timer); timer = null; } });
+      el.addEventListener('mouseleave', () => { if (!timer && el.parentNode) timer = setTimeout(dismiss, 1600); });
+    }
+  }
+  host.appendChild(el);
+  return el;
+}
+
+/* ── 弹窗基座（UI-06）───────────────────────────────────────────────
+ * 所有 .veil 弹窗统一走 openVeil / closeVeil：
+ *  · role="dialog" + aria-modal 在 HTML 上静态声明（openVeil 再兜底）
+ *  · 打开时焦点进弹窗（[autofocus] → 首个可聚焦项 → 容器）；Tab 在弹窗内循环
+ *  · Esc 关闭最上层（data-lock / data-static 除外，如密钥门与运行中的测试）
+ *  · 点遮罩关闭（同上例外）；关闭后焦点还给触发元素 */
+function veilEl(id) { return typeof id === 'string' ? $(id) : id; }
+function topVeil() { return veilStack.length ? veilStack[veilStack.length - 1] : null; }
+function veilFocusables(root) {
+  const sel = 'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+  let list = [];
+  try { list = Array.prototype.slice.call(root.querySelectorAll(sel)); } catch (e) { list = []; }
+  return list.filter(el => el && !el.hasAttribute('hidden') && !el.disabled);
+}
+function openVeil(id) {
+  const veil = veilEl(id);
+  if (!veil) return null;
+  if (veilStack.indexOf(veil) === -1) {
+    try { veil.__prevFocus = document.activeElement; } catch (e) { veil.__prevFocus = null; }
+    veilStack.push(veil);
+  }
+  veil.classList.add('on');
+  const dlg = veil.querySelector('.dlg') || veil;
+  if (dlg.setAttribute && !dlg.getAttribute('role')) dlg.setAttribute('role', 'dialog');
+  if (dlg.setAttribute) dlg.setAttribute('aria-modal', 'true');
+  setTimeout(() => {
+    if (!veil.classList || !veil.classList.contains('on')) return;
+    let auto = null;
+    try { auto = veil.querySelector('[autofocus]'); } catch (e) { auto = null; }
+    const target = auto || veilFocusables(dlg)[0] || dlg;
+    try { target.focus(); } catch (e) { /* 无焦点能力的环境（旧 DOM/桩）忽略 */ }
+  }, 30);
+  return veil;
+}
+function closeVeil(id) {
+  const veil = veilEl(id);
+  if (!veil) return;
+  const i = veilStack.indexOf(veil);
+  if (i >= 0) veilStack.splice(i, 1);
+  veil.classList.remove('on');
+  const prev = veil.__prevFocus;
+  veil.__prevFocus = null;
+  if (prev && typeof prev.focus === 'function') { try { prev.focus(); } catch (e) { /* 忽略 */ } }
+}
+function veilLocked(veil) {
+  return !!(veil && (veil.hasAttribute('data-lock') || veil.hasAttribute('data-static')));
+}
+addEventListener('keydown', e => {
+  const veil = topVeil();
+  if (!veil) return;
+  if (e.key === 'Escape') {
+    if (veilLocked(veil)) return;
+    e.preventDefault();
+    closeVeil(veil);
+    return;
+  }
+  if (e.key === 'Tab') {
+    const dlg = veil.querySelector('.dlg') || veil;
+    const items = veilFocusables(dlg);
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    let active = null;
+    try { active = document.activeElement; } catch (err) { active = null; }
+    let inside = false;
+    try { inside = !!(active && veil.contains(active)); } catch (err) { inside = false; }
+    if (!inside) { e.preventDefault(); try { first.focus(); } catch (err) { /* 忽略 */ } return; }
+    if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+  }
+});
+/* 点遮罩关闭：统一在这里注册（原先只有 #evCtxVeil / #accTestVeil 各自写了一份）。 */
+try {
+  document.querySelectorAll('.veil').forEach(veil => {
+    if (!veil || typeof veil.addEventListener !== 'function') return;
+    veil.addEventListener('click', ev => {
+      if (ev.target !== veil || veilLocked(veil)) return;
+      closeVeil(veil);
+    });
+  });
+} catch (e) { /* 无 querySelectorAll 的环境（单测桩）忽略 */ }
+
+/* ── 确认弹窗（UI-07）：替代原生 confirm/alert ────────────────────────
+ * confirmDlg({ title, body, danger, confirmText, cancelText }) → Promise<boolean>
+ * body 支持字符串（换行自动分段）、{ html }（仅内部受控 HTML）或数组 lines。
+ * 初始焦点在「取消」：危险操作默认不确认。Esc / 点遮罩 = 取消。 */
+function confirmDlg(opts) {
+  const o = typeof opts === 'string' ? { body: opts } : (opts || {});
+  const veil = $('confirmVeil');
+  if (!veil || !$('confirmBody')) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let done = false;
+    const title = $('confirmTitle'), body = $('confirmBody');
+    const okBtn = $('btnConfirmOk'), cancelBtn = $('btnConfirmCancel');
+    title.textContent = o.title || '确认操作';
+    body.innerHTML = '';
+    if (o.html) {
+      body.innerHTML = o.html;
+    } else if (Array.isArray(o.lines)) {
+      const ul = document.createElement('ul');
+      o.lines.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+      body.appendChild(ul);
+    } else {
+      String(o.body == null ? '' : o.body).split('\n').forEach((line, i) => {
+        if (i) body.appendChild(document.createElement('br'));
+        body.appendChild(document.createTextNode(line));
+      });
+    }
+    cancelBtn.textContent = o.cancelText || '取消';
+    okBtn.textContent = o.confirmText || '确认';
+    okBtn.className = o.danger ? 'danger-primary' : 'primary';
+    const onKey = ev => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+    };
+    const onVeil = ev => { if (ev.target === veil) finish(false); };
+    function finish(val) {
+      if (done) return;
+      done = true;
+      okBtn.onclick = null; cancelBtn.onclick = null;
+      try { document.removeEventListener('keydown', onKey, true); } catch (e) { /* 忽略 */ }
+      try { veil.removeEventListener('click', onVeil); } catch (e) { /* 忽略 */ }
+      closeVeil(veil);
+      resolve(val);
+    }
+    okBtn.onclick = () => finish(true);
+    cancelBtn.onclick = () => finish(false);
+    try { document.addEventListener('keydown', onKey, true); } catch (e) { /* 忽略 */ }
+    try { veil.addEventListener('click', onVeil); } catch (e) { /* 忽略 */ }
+    openVeil(veil);
+    setTimeout(() => { if (!done) { try { cancelBtn.focus(); } catch (e) { /* 忽略 */ } } }, 40);
+  });
+}
+function alertDlg(msg, title) {
+  return confirmDlg({ title: title || '提示', body: String(msg == null ? '' : msg), confirmText: '知道了' });
 }
 // esc 文本/属性双安全转义。不能只用 div.innerHTML（它转义 <>& 但不转义引号），
 // 否则字符串拼进 HTML 属性（如 title="uid: ..."）时引号可闭合属性并注入事件处理器。
@@ -689,7 +872,7 @@ function formatRate(rate) {
 }
 
 /* ── 密钥门 ───────────────────────────────────────────────────────── */
-function openKey() { $('keyVeil').classList.add('on'); setTimeout(() => $('keyInput').focus(), 60); }
+function openKey() { openVeil('keyVeil'); }
 $('btnKey').onclick = async () => {
   const v = $('keyInput').value.trim();
   if (!v) return;
@@ -697,7 +880,7 @@ $('btnKey').onclick = async () => {
   try {
     await api('overview');
     $('keyErr').hidden = true;
-    $('keyVeil').classList.remove('on');
+    closeVeil('keyVeil');
     start();
   } catch (e) { $('keyErr').hidden = false; }
 };
@@ -711,8 +894,13 @@ if (keyForm) keyForm.addEventListener('submit', e => e.preventDefault());
 // 登出：api_key 是唯一凭据（服务端只做 VerifyBearer 比对，无会话无 cookie 可失效），
 // 所以"登出"= 清掉本机保存的密钥并重载——重载把内存里的定时器与已渲染数据一并清空，
 // 无密钥时 start() 的首次请求 401 会自动弹回密钥门（data-lock="1"，不可绕过）。
-$('btnLogout').onclick = () => {
-  if (!confirm('登出将清空本机保存的 API 密钥，需要重新输入才能进入面板。确认登出？')) return;
+$('btnLogout').onclick = async () => {
+  const ok = await confirmDlg({
+    title: '登出？',
+    body: '登出将清空本机保存的 API 密钥，需要重新输入才能进入面板。',
+    danger: true, confirmText: '登出',
+  });
+  if (!ok) return;
   localStorage.removeItem(LS_KEY);
   location.reload();
 };
@@ -1280,7 +1468,12 @@ async function checkForUpdates() {
 
 async function installUpdate() {
   if (updateBusy || !updateData || updateData.installing || !updateData.can_install || !updateData.update_available) return;
-  if (!confirm('将安装 v' + updateData.latest_version + ' 并重启服务，期间服务会短暂中断。请避开正在处理的请求，确认继续？')) return;
+  const okInstall = await confirmDlg({
+    title: '安装更新并重启？',
+    body: '将安装 v' + updateData.latest_version + ' 并重启服务，期间服务会短暂中断。请避开正在处理的请求。',
+    danger: true, confirmText: '安装并重启',
+  });
+  if (!okInstall) return;
   const button = $('btnUpdateInstall');
   updateBusy = true;
   button.disabled = true;
@@ -1535,7 +1728,7 @@ async function openAccTest(uid) {
   const hint = $('accTestModelHint');
   if (hint) hint.textContent = '从该账号所属域的对话模型目录读取；默认优先选该账号最近使用的模型。';
   accTestSetResult('');
-  const veil = $('accTestVeil'); if (veil) veil.classList.add('on');
+  const veil = $('accTestVeil'); if (veil) { openVeil(veil); veil.setAttribute('data-static', '1'); }
   const btn = $('btnAccTestRun'); if (btn) { btn.disabled = true; btn.textContent = '开始测试'; }
   const realm = s && s.realm === 'global' ? 'global' : 'cn';
   try {
@@ -1563,7 +1756,8 @@ async function openAccTest(uid) {
 }
 function closeAccTest() {
   if (accTestRunning) return;
-  const veil = $('accTestVeil'); if (veil) veil.classList.remove('on');
+  const veil = $('accTestVeil');
+  if (veil) { veil.removeAttribute('data-static'); closeVeil(veil); }
 }
 async function runAccTest() {
   if (accTestRunning) return;
@@ -1602,14 +1796,12 @@ async function runAccTest() {
     }
   } finally {
     accTestRunning = false;
+    const vt = $('accTestVeil'); if (vt) vt.removeAttribute('data-static');
     if (btn) { btn.disabled = false; btn.textContent = '开始测试'; }
   }
 }
 if ($('btnAccTestClose')) $('btnAccTestClose').onclick = closeAccTest;
 if ($('btnAccTestRun')) $('btnAccTestRun').onclick = runAccTest;
-if ($('accTestVeil') && typeof $('accTestVeil').addEventListener === 'function') {
-  $('accTestVeil').addEventListener('click', ev => { if (ev.target === $('accTestVeil')) closeAccTest(); });
-}
 
 $('accBody').addEventListener('click', async ev => {
   // 勾选只翻转集合，不发请求；重画一遍让行高亮、表头全选态与选择条都跟着集合走。
@@ -1626,8 +1818,22 @@ $('accBody').addEventListener('click', async ev => {
   // 跳过下面的 disable 与 confirm。
   if (a === 'remark') { openRemarks(u); return; }
   if (a === 'test') { openAccTest(u); return; }
-  if (a === 'remove' && !confirm('移除账号将删除池状态与 auths/ 下的凭证文件，且不可恢复。确认移除？')) return;
-  if (a === 'disable' && !confirm('禁用后该账号不再参与选号（保号任务默认也跳过），需手动解冻才能恢复。若只是想临时让位、仍要保号，请改用「暂停选号」。确认禁用？')) return;
+  if (a === 'remove') {
+    const okRemove = await confirmDlg({
+      title: '移除账号？',
+      body: '将删除该账号的池状态与 auths/ 下的凭证文件，且不可恢复。',
+      danger: true, confirmText: '移除账号',
+    });
+    if (!okRemove) return;
+  }
+  if (a === 'disable') {
+    const okDisable = await confirmDlg({
+      title: '禁用账号？',
+      body: '禁用后该账号不再参与选号（保号任务默认也跳过），需手动解冻才能恢复。若只是想临时让位、仍要保号，请改用「暂停选号」。',
+      danger: true, confirmText: '禁用',
+    });
+    if (!okDisable) return;
+  }
   b.disabled = true;
   try {
     if (a === 'checkin') {
@@ -1724,7 +1930,12 @@ $('btnActivityAll').onclick = async () => {
    带不上 Authorization 头，只会拿到 401。 */
 $('btnAccExport').onclick = async () => {
   // 凭证转储（含 access/refresh token）：防手滑，先确认再导（issue #458）。
-  if (!confirm('将导出各账号的 access_token 与 refresh_token 明文，确认继续？')) return;
+  const okExport = await confirmDlg({
+    title: '导出账号凭证？',
+    body: '将导出各账号的 access_token 与 refresh_token 明文，请妥善保管导出文件。',
+    danger: true, confirmText: '导出',
+  });
+  if (!okExport) return;
   const btn = $('btnAccExport');
   btn.disabled = true;
   try {
@@ -1814,8 +2025,14 @@ if ($('accGroupActions')) {
     const targets = lastVisibleAccounts.filter(act.ok);
     if (!targets.length) { toast('当前分组里没有需要「' + act.verb + '」的账号', 'warn'); return; }
     // 恢复选号把号推回流量池、暂停选号把它撤出来，都影响在线请求，先确认再动手。
-    if (b.dataset.gact !== 'checkin' &&
-        !confirm('对分组「' + accGroupFilter + '」的 ' + targets.length + ' 个账号执行「' + act.verb + '」？')) return;
+    if (b.dataset.gact !== 'checkin') {
+      const okGroup = await confirmDlg({
+        title: '对分组执行「' + act.verb + '」？',
+        body: '将对分组「' + accGroupFilter + '」的 ' + targets.length + ' 个账号执行「' + act.verb + '」。',
+        confirmText: act.verb,
+      });
+      if (!okGroup) return;
+    }
     b.disabled = true;
     let ok = 0, already = 0, skippedN = 0;
     const bad = [];
@@ -1855,7 +2072,12 @@ const SEL_ACT = {
 
 async function runSelBatch(actKey, targets, question) {
   if (!targets.length) { toast('没有需要「' + SEL_ACT[actKey].verb + '」的账号', 'warn'); return; }
-  if (!confirm(question)) return;
+  const okBatch = await confirmDlg({
+    title: '批量' + SEL_ACT[actKey].verb + '？',
+    body: String(question || ''),
+    confirmText: SEL_ACT[actKey].verb,
+  });
+  if (!okBatch) return;
   let ok = 0;
   const bad = [];
   for (const s of targets) {
@@ -3124,12 +3346,12 @@ $('btnLogExport').onclick = async () => {
       const detail = await fetch(url).then(r => r.text()).catch(() => '');
       let msg = 'HTTP ' + resp.status;
       try { msg = JSON.parse(detail).error || msg; } catch (e) { }
-      alert('导出失败：' + msg);
+      alertDlg('导出失败：' + msg, '导出失败');
       return;
     }
     location.href = url;
   } catch (e) {
-    alert('导出失败：' + e);
+    alertDlg('导出失败：' + String((e && e.message) || e), '导出失败');
   }
 };
 
@@ -3633,7 +3855,7 @@ $('cfgForm').onsubmit = async ev => {
 // 只活到确认导入或关闭弹窗为止；File 对象本身在浏览器里，再次 POST 时重发即可。
 let importPending = null;
 function openAdd() {
-  $('addVeil').classList.add('on');
+  openVeil('addVeil');
   // 重置到登录标签
   switchAddTab('login');
   $('addPick').hidden = false;
@@ -3761,7 +3983,7 @@ async function pollLogin() {
   }
 }
 function closeAdd() {
-  stopPoll(); loginState = null; $('addVeil').classList.remove('on');
+  stopPoll(); loginState = null; closeVeil('addVeil');
   // 导入预览态一并清掉：关掉弹窗再打开时不该还挂着上一次的文件和「确认导入」。
   importPending = null;
   $('importPreview').hidden = true;
@@ -4093,7 +4315,7 @@ function openTasks(uid) {
     const a = ((overviewData && overviewData.accounts) || []).find(s => s.uid === uid);
     $('taskWho').textContent = remarkText(uid, (a && a.nickname) || uid.slice(0, 16));
   }
-  $('taskVeil').classList.add('on');
+  openVeil('taskVeil');
   $('btnTaskReload').hidden = false;
   loadTasks();
   loadAccountTaskJob(uid);
@@ -4110,7 +4332,7 @@ function closeTasks() {
   taskJobGeneration++;
   if (taskAutoTimer) clearInterval(taskAutoTimer);
   taskAutoTimer = null;
-  $('taskVeil').classList.remove('on'); taskUID = null; taskJobID = null;
+  closeVeil('taskVeil'); taskUID = null; taskJobID = null;
   if (taskJobTimer) clearInterval(taskJobTimer);
   taskJobTimer = null;
 }
@@ -4479,7 +4701,7 @@ $('taskBody').addEventListener('click', async ev => {
 let queueTimer = null, lastQueueSeq = 0;
 const GROWTH_TITLES = {}; // code → 展示名（扫描时从任务列表带出）
 $('btnSchoolVouchers').onclick = loadSchoolVouchers;
-$('btnVcClose').onclick = () => $('vcVeil').classList.remove('on');
+$('btnVcClose').onclick = () => closeVeil('vcVeil');
 $('btnVcRefresh').onclick = loadSchoolVouchers;
 
 $('btnScanAll').onclick = async () => {
@@ -4497,7 +4719,12 @@ $('btnScanAll').onclick = async () => {
 };
 $('btnRunQueue').onclick = async () => {
   const conc = Number($('qcConc').value) || 1;
-  if (!confirm('扫描全部账号待办并排队执行（账号并发 ' + conc + '，账号内串行）。\n含真实对话的任务耗时较长，确认继续？')) return;
+  const okRun = await confirmDlg({
+    title: '扫描并执行待办？',
+    body: '将扫描全部账号待办并排队执行（账号并发 ' + conc + '，账号内串行）。含真实对话的任务耗时较长。',
+    danger: true, confirmText: '开始执行',
+  });
+  if (!okRun) return;
   const b = $('btnRunQueue');
   taskCenterOwner = 'queue';
   b.disabled = true; b.textContent = '启动中…';
@@ -6744,7 +6971,7 @@ function vcCard(v) {
 
 async function loadSchoolVouchers() {
   const body = $('vcBody');
-  $('vcVeil').classList.add('on');
+  openVeil('vcVeil');
   body.innerHTML = '<div class="state"><span class="dots">查询中</span></div>';
   $('vcNote').textContent = '';
   try {
@@ -6949,9 +7176,9 @@ function renderRemarkBody(onlyUID) {
 }
 function openRemarks(onlyUID) {
   renderRemarkBody(typeof onlyUID === 'string' ? onlyUID : '');
-  if ($('remarkVeil')) $('remarkVeil').classList.add('on');
+  if ($('remarkVeil')) openVeil('remarkVeil');
 }
-function closeRemarks() { if ($('remarkVeil')) $('remarkVeil').classList.remove('on'); }
+function closeRemarks() { if ($('remarkVeil')) closeVeil('remarkVeil'); }
 /* 保存后重拉 overview（备注/分组都在它里面），用量视图再按新数据重渲染。 */
 async function reloadRemarkViews() {
   try { await loadOverview(true); } catch (e) { /* 拉取失败保持旧画面，保存结果由 toast 报 */ }
@@ -7012,8 +7239,12 @@ if ($('btnRemarkClear')) $('btnRemarkClear').onclick = async () => {
   const rows = ((overviewData && overviewData.accounts) || []).filter(s => s.uid && s.remark);
   if (!rows.length) { toast('当前没有备注可清空'); return; }
   const names = rows.slice(0, 5).map(s => remarkText(s.uid, s.nickname || String(s.uid).slice(0, 8))).join('、');
-  if (!confirm('将清空服务端 ' + rows.length + ' 个账号的备注：' + names +
-    (rows.length > 5 ? ' 等' : '') + '。确认？')) return;
+  const okClearRemarks = await confirmDlg({
+    title: '清空全部备注？',
+    body: '将清空服务端 ' + rows.length + ' 个账号的备注：' + names + (rows.length > 5 ? ' 等' : '') + '。',
+    danger: true, confirmText: '清空备注',
+  });
+  if (!okClearRemarks) return;
   const { ok, bad } = await postRemarks(rows.map(s => [s.uid, '']));
   await reloadRemarkViews();
   renderRemarkBody('');
@@ -8168,11 +8399,10 @@ if ($('eventTableBody')) $('eventTableBody').onclick = ev => {
   // 标题带上请求身份：弹窗遮住表格后，否则看不出打开的是哪一条。
   $('evCtxHint').textContent = [e.time ? fmtLocalDateTime(e.time) : '', e.path, e.model].filter(Boolean).join(' · ');
   setHTML($('evCtxBody'), renderEventContext(e.context));
-  $('evCtxVeil').classList.add('on');
+  openVeil('evCtxVeil');
 };
-if ($('btnEvCtxClose')) $('btnEvCtxClose').onclick = () => $('evCtxVeil').classList.remove('on');
+if ($('btnEvCtxClose')) $('btnEvCtxClose').onclick = () => closeVeil('evCtxVeil');
 // 点遮罩关闭（与其它弹窗一致：只在点在 veil 自身时关，点内容不关）。
-if ($('evCtxVeil')) $('evCtxVeil').onclick = ev => { if (ev.target === $('evCtxVeil')) $('evCtxVeil').classList.remove('on'); };
 
 function formatEventNum(n) {
   if (!n || n < 0) return '0';
@@ -8217,7 +8447,12 @@ if ($('eventFilterLimit')) $('eventFilterLimit').onchange = () => {
 };
 // 清空归档（issue #160）：删的是磁盘上的事件文件，不可恢复，二次确认后再打。
 if ($('btnEventClearLogs')) $('btnEventClearLogs').onclick = async () => {
-  if (!confirm('清空归档会删掉归档目录里的全部请求事件文件（不可恢复，导出过的 JSON 不受影响）。确认清空？')) return;
+  const okClearEvents = await confirmDlg({
+    title: '清空归档？',
+    body: '会删掉归档目录里的全部请求事件文件（不可恢复，导出过的 JSON 不受影响）。',
+    danger: true, confirmText: '清空归档',
+  });
+  if (!okClearEvents) return;
   const b = $('btnEventClearLogs');
   b.disabled = true;
   try {
@@ -9017,7 +9252,7 @@ async function openRuleDlg(rule) {
   $('ruleMode').value = rule ? (rule.mode === 'allow' ? 'allow' : 'deny') : 'deny';
   $('ruleCredits').value = rule && rule.min_credits > 0 ? String(rule.min_credits) : '';
   $('ruleQ').value = '';
-  $('ruleVeil').classList.add('on');
+  openVeil('ruleVeil');
   $('rulePick').innerHTML = '<div class="empty"><div class="big">读取模型目录…</div></div>';
   await mrLoadCatalog();
   renderRulePick();
@@ -9051,7 +9286,7 @@ function updateRuleCount() {
   $('ruleCount').textContent = n ? '已选 ' + n + ' 个模型' : '还没勾任何模型';
 }
 
-function closeRuleDlg() { $('ruleVeil').classList.remove('on'); }
+function closeRuleDlg() { closeVeil('ruleVeil'); }
 
 async function saveRule() {
   const name = ($('ruleName').value || '').trim();
@@ -9093,7 +9328,7 @@ function openAccPickDlg(rule) {
   mrApplyPick = picked;
   $('accPickTitle').textContent = '应用规则 · ' + rule.name;
   $('accPickQ').value = '';
-  $('accPickVeil').classList.add('on');
+  openVeil('accPickVeil');
   renderAccPick();
 }
 
@@ -9157,7 +9392,7 @@ async function saveAccPick() {
     if (want && !had) add.push(s.uid);
     if (!want && had) del.push(s.uid);
   });
-  if (!add.length && !del.length) { $('accPickVeil').classList.remove('on'); return; }
+  if (!add.length && !del.length) { closeVeil('accPickVeil'); return; }
   try {
     if (add.length) {
       await api('model_rules/apply', { method: 'POST', body: JSON.stringify({ id: rule.id, uids: add, assigned: true }) });
@@ -9169,7 +9404,7 @@ async function saveAccPick() {
     toast('保存失败：' + e.message, 'err');
     return;
   }
-  $('accPickVeil').classList.remove('on');
+  closeVeil('accPickVeil');
   toast('已应用「' + rule.name + '」：新增 ' + add.length + ' 个、移除 ' + del.length + ' 个账号', 'ok');
   loadModelRules();
 }
@@ -9179,7 +9414,7 @@ function openAccRuleDlg(uid) {
   mrAccUid = uid;
   const s = ((overviewData && overviewData.accounts) || []).find(x => x.uid === uid) || {};
   $('accRuleTitle').textContent = '配置规则 · ' + remarkText(uid, s.nickname || String(uid).slice(0, 16));
-  $('accRuleVeil').classList.add('on');
+  openVeil('accRuleVeil');
   renderAccRulePick();
 }
 
@@ -9210,7 +9445,7 @@ async function saveAccRule() {
     toast('保存失败：' + e.message, 'err');
     return;
   }
-  $('accRuleVeil').classList.remove('on');
+  closeVeil('accRuleVeil');
   toast('已更新该账号的规则', 'ok');
   loadModelRules();
 }
@@ -9219,7 +9454,7 @@ $('btnRuleNew').onclick = () => openRuleDlg(null);
 $('btnRuleCancel').onclick = closeRuleDlg;
 $('btnRuleSave').onclick = saveRule;
 $('ruleQ').oninput = renderRulePick;
-$('btnAccPickCancel').onclick = () => $('accPickVeil').classList.remove('on');
+$('btnAccPickCancel').onclick = () => closeVeil('accPickVeil');
 $('btnAccPickSave').onclick = saveAccPick;
 $('accPickQ').oninput = renderAccPick;
 $('accPickList').addEventListener('change', e => {
@@ -9233,7 +9468,7 @@ $('accPickList').addEventListener('change', e => {
 Array.from(document.querySelectorAll('.rbar button[data-accpick]')).forEach(btn => {
   btn.onclick = () => bulkAccPick(btn.dataset.accpick);
 });
-$('btnAccRuleCancel').onclick = () => $('accRuleVeil').classList.remove('on');
+$('btnAccRuleCancel').onclick = () => closeVeil('accRuleVeil');
 $('btnAccRuleSave').onclick = saveAccRule;
 
 $('rulePick').addEventListener('change', e => {
@@ -9277,7 +9512,12 @@ $('mrRuleList').addEventListener('click', async e => {
   if (btn.dataset.act === 'apply') { openAccPickDlg(rule); return; }
   if (btn.dataset.act === 'edit') { openRuleDlg(rule); return; }
   if (btn.dataset.act === 'del') {
-    if (!confirm('删除规则「' + rule.name + '」？挂了它的账号会立刻恢复按原逻辑选号。')) return;
+    const okDelRule = await confirmDlg({
+      title: '删除规则？',
+      body: '删除规则「' + rule.name + '」？挂了它的账号会立刻恢复按原逻辑选号。',
+      danger: true, confirmText: '删除规则',
+    });
+    if (!okDelRule) return;
     try {
       await api('model_rules/delete', { method: 'POST', body: JSON.stringify({ id: rule.id }) });
     } catch (err) {
@@ -9903,7 +10143,12 @@ async function applyMrlSuggestion(btn) {
   const uid = btn.dataset.uid || '';
   const quota = Number(btn.dataset.quota || 0);
   if (!realm || !model || !uid || !(quota > 0)) return;
-  if (!confirm('把 ' + uid + ' 在 ' + model + ' 上的单号配额设为 ' + formatTokenCount(quota) + '？')) return;
+  const okQuota = await confirmDlg({
+    title: '设置单号配额？',
+    body: '把 ' + uid + ' 在 ' + model + ' 上的单号配额设为 ' + formatTokenCount(quota) + '？',
+    confirmText: '设置配额',
+  });
+  if (!okQuota) return;
   let d;
   try {
     d = await api('model_limits/policy', {
@@ -9990,7 +10235,7 @@ function openMrlDlg(row) {
   $('mrlDlgAccOverrides').value = (lim.account_overrides || []).map(o => String(o.uid || '') + '=' + String(o.token_quota || 0)).join('\n');
   syncMrlDlgLinked();
   renderMrlDraftPreview();
-  $('mrlVeil').classList.add('on');
+  openVeil('mrlVeil');
 }
 
 /* 全满选 429 = 不用备用模型：备用来源和手动链一起置灰，和后端 hold 语义一致。
@@ -10194,7 +10439,7 @@ async function saveMrlLimit() {
     toast('保存失败：' + e.message, 'err');
     return;
   }
-  $('mrlVeil').classList.remove('on');
+  closeVeil('mrlVeil');
   toast('已保存 ' + (body.model || body.realm + ' 整域') + ' 的限流设置', 'ok');
   if (d && d.view) applyMrlView(d.view); else loadModelLimits(true);
 }
@@ -10202,7 +10447,12 @@ async function saveMrlLimit() {
 /* 恢复默认：把整份策略打回「跟随上游」（后端 op=reset）。
    动的是全部手动覆盖与手动降级链，所以先问一句——问不出来就别动。 */
 async function resetMrlPolicy() {
-  if (!confirm('恢复默认策略？所有手动限流覆盖与手动降级链都会被清空，回到「跟随上游」。此操作不可撤销。')) return;
+  const okReset = await confirmDlg({
+    title: '恢复默认策略？',
+    body: '所有手动限流覆盖与手动降级链都会被清空，回到「跟随上游」。此操作不可撤销。',
+    danger: true, confirmText: '恢复默认',
+  });
+  if (!okReset) return;
   let d;
   try {
     d = await api('model_limits/policy', { method: 'POST', body: JSON.stringify({ op: 'reset' }) });
@@ -10217,7 +10467,12 @@ async function resetMrlPolicy() {
 async function deleteMrlLimit() {
   const body = policyPayload(readMrlForm());
   if (!body.realm) { toast('先选域', 'err'); return; }
-  if (!confirm('删除 ' + (body.model || body.realm + ' 整域') + ' 这一层的覆盖？删掉后回落到上一层（域 / 全局默认）。')) return;
+  const okDel = await confirmDlg({
+    title: '删除这一层覆盖？',
+    body: '删除 ' + (body.model || body.realm + ' 整域') + ' 这一层的覆盖？删掉后回落到上一层（域 / 全局默认）。',
+    danger: true, confirmText: '删除',
+  });
+  if (!okDel) return;
   let d;
   try {
     d = await api('model_limits/policy', { method: 'POST', body: JSON.stringify({ op: 'delete', realm: body.realm, model: body.model }) });
@@ -10225,7 +10480,7 @@ async function deleteMrlLimit() {
     toast('删除失败：' + e.message, 'err');
     return;
   }
-  $('mrlVeil').classList.remove('on');
+  closeVeil('mrlVeil');
   toast('已删除覆盖', 'ok');
   if (d && d.view) applyMrlView(d.view); else loadModelLimits(true);
 }
@@ -10352,7 +10607,7 @@ $('btnMrlNew').addEventListener('click', () => openMrlDlg(null));
 $('btnMrlExportJson').addEventListener('click', () => mrlExport('bundle'));
 $('btnMrlExportMd').addEventListener('click', () => mrlExport('markdown'));
 $('btnMrlReset').addEventListener('click', resetMrlPolicy);
-$('btnMrlCancel').addEventListener('click', () => $('mrlVeil').classList.remove('on'));
+$('btnMrlCancel').addEventListener('click', () => closeVeil('mrlVeil'));
 $('btnMrlSave').addEventListener('click', saveMrlLimit);
 $('btnMrlDelete').addEventListener('click', deleteMrlLimit);
 $('btnMrlPreview').addEventListener('click', previewMrlLimit);

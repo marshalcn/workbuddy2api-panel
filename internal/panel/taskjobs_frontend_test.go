@@ -27,6 +27,7 @@ const ctx = {
   $: id => { if (!nodes.has(id)) nodes.set(id, {textContent: '', innerHTML: '', hidden: false, disabled: false, classList: {add(){}, remove(){}}, addEventListener(){}}); return nodes.get(id); },
   api: (path, opts) => { calls.push({path, method: opts?.method || 'GET'}); return opts?.method === 'POST' ? Promise.resolve({ok:true, started:true, job:job('cn-a','pending')}) : reads(path); },
   toast: (...x) => toasts.push(x),
+  openVeil: () => {}, closeVeil: () => {},
   esc: s => String(s || '').replace(/</g, '&lt;'),
   remarkText: (uid, name) => name,
   qrowHTML: x => JSON.stringify(x),

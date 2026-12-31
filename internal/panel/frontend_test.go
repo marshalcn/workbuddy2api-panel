@@ -3041,6 +3041,7 @@ const ctx = {
   api: async p => { calls.push(p); return { ok: true }; },
   toast: (m, k) => toasts.push((k || '') + '|' + m),
   confirm: q => { questions.push(q); return confirmAns; },
+  confirmDlg: async o => { questions.push((o && o.body) || ''); return confirmAns; },
   loadOverview: () => {},
   remarkText: (uid, name) => name || uid,
   accSel: new Set(),
