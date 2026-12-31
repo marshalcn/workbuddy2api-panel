@@ -1108,7 +1108,7 @@ func TestEntryFallbackAndObservabilityStaticContract(t *testing.T) {
 		"仅国际版 → 国内版", "显式入口、专属模型", "保存即热生效",
 		`id="entryMediaTasksBox"`, `id="entryMediaTasksRefresh"`, `id="entryMediaTasksBody"`,
 		`id="eventFilterKey"`, `id="eventKeySummary"`,
-		`<th style="min-width: 110px">域</th>`, `<th style="min-width: 120px">密钥</th>`,
+		`<th>域</th>`, `<th>密钥</th>`, // 列宽已由 CSS nth-child 接管（UI-12）
 		`id="usKeyFilter"`, `data-dim="key"`, `id="usAttributionBar"`,
 		".entry-media-tasks-table", ".event-key-summary", "@media (max-width: 760px)",
 	} {
