@@ -344,7 +344,7 @@
   /* ── 入口密钥管理（#14）──────────────────────────────────────────────
      列表默认只渲染 masked/key_masked，绝不把密钥原文写进 DOM 属性/日志；
      reveal/copy 才显式向 /gateway/keys/{id}/reveal 取明文（只保存在页面内存
-     revealedKeys 中，隐藏/删除/刷新即清除）。管理密钥行只读、无删除/编辑入口。 */
+     revealedKeys 中，隐藏/删除/刷新即清除）。管理密钥行仅可切换绑定域，不可删除/改名/改明文/改限制。 */
   var keysPayload = null;
   var keysError = '';
   var keysLoaded = false;
@@ -355,6 +355,7 @@
   var keyFormOpen = false;
   var keyFormBusy = false;
   var createdPlaintexts = [];
+  var ADMIN_KEY_ID = '__admin__';
 
   function entryKeyEntries(data) {
     if (!data) return [];
@@ -370,11 +371,6 @@
     var list = Array.isArray(data.keys) ? data.keys : [];
     for (var i = 0; i < list.length; i++) if (list[i] && (list[i].is_admin || list[i].admin)) return list[i];
     return null;
-  }
-
-  function entryKeyRealmText(k) {
-    var r = normalizeRealm(k && k.realm, false);
-    return r ? realmLabel(r) : '跟随默认域';
   }
 
   function entryKeyLimitsText(k) {
@@ -435,7 +431,7 @@
   }
 
   function entryRealmSelectHTML(k, isAdmin) {
-    var id = escapeHTML((k && k.id) || (isAdmin ? '__admin__' : ''));
+    var id = escapeHTML((k && k.id) || (isAdmin ? ADMIN_KEY_ID : ''));
     var realm = normalizeRealm(k && k.realm, false) || '';
     function option(value, label) {
       return '<option value="' + value + '"' + (realm === value ? ' selected' : '') + '>' + label + '</option>';
@@ -478,9 +474,9 @@
   function entryKeyRowHTML(k, isAdmin) {
     if (isAdmin) {
       var adminMasked = k.masked || k.key_masked || '';
-      return '<tr class="entry-key-admin-row" data-key-id="' + escapeHTML(k.id || '__admin__') + '" data-admin="true">' +
+      return '<tr class="entry-key-admin-row" data-key-id="' + escapeHTML(k.id || ADMIN_KEY_ID) + '" data-admin="true">' +
         '<td><div class="entry-key-name">' + escapeHTML(k.name || '管理密钥') + '</div>' +
-          '<div class="entry-key-id">' + escapeHTML(k.id || '__admin__') + '</div>' +
+          '<div class="entry-key-id">' + escapeHTML(k.id || ADMIN_KEY_ID) + '</div>' +
           '<div class="entry-key-badges"><span class="entry-badge entry-badge-admin">管理密钥</span><span class="entry-badge entry-badge-disabled">不可删除</span></div>' +
           entryKeyVerifyHTML(k) + '</td>' +
         '<td><code class="entry-key-secret">' + escapeHTML(adminMasked) + '</code>' +
@@ -955,7 +951,7 @@
         return Promise.resolve(false);
       }
     }
-    var isAdmin = id === '__admin__';
+    var isAdmin = id === ADMIN_KEY_ID;
     return entryApi('gateway/keys/' + encodeURIComponent(id), {
       method: 'PATCH',
       body: JSON.stringify({ realm: realm })
