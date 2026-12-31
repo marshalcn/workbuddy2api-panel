@@ -85,3 +85,68 @@ func TestTableDensityAndWidthTiers(t *testing.T) {
 		}
 	}
 }
+
+// TestStyleDebtCleanup 钉住 UI-20 的三处样式债务已清：
+// 1) .uschart 规则块只剩一份（曾整块重复 20+ 条，无法判断哪份生效）；
+// 2) .pk-legend 不再同名冲突（卡片图例改名 .pk-card-legend，.pk-legend 留给按钮组容器）；
+// 3) #8899aa 硬编码收进 --chart-hit 令牌（两套主题各一份）。
+func TestStyleDebtCleanup(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	if n := strings.Count(html, ".uschart {"); n != 1 {
+		t.Errorf(".uschart 规则块出现 %d 次（应只剩 1 份）", n)
+	}
+	if strings.Contains(html, ".pk-legend span") || strings.Contains(html, ".pk-legend i {") {
+		t.Error(".pk-legend 仍带着卡片图例的子规则（会误伤按钮组容器）：应已改名 .pk-card-legend")
+	}
+	if !strings.Contains(html, ".pk-card-legend {") {
+		t.Error("缺少 .pk-card-legend 规则")
+	}
+	if !strings.Contains(js, `class="pk-card-legend"`) {
+		t.Error("app.js 的卡片图例未改名为 pk-card-legend")
+	}
+	if !strings.Contains(js, `class="pk-legend"`) {
+		t.Error("app.js 的按钮组容器 .pk-legend 被误改（它应保留原名）")
+	}
+	dark, _ := cssRule(html, ":root")
+	light, _ := cssRule(html, `[data-theme="light"]`)
+	for name, block := range map[string]string{"dark": dark, "light": light} {
+		if !strings.Contains(block, "--chart-hit:") {
+			t.Errorf("%s 主题缺少 --chart-hit", name)
+		}
+	}
+	// 令牌定义之外不得再出现裸 #8899aa。
+	defs := strings.Count(html, "--chart-hit: color-mix(in srgb, var(--accent) 45%, #8899aa);")
+	total := strings.Count(html, "#8899aa")
+	if total != defs {
+		t.Errorf("#8899aa 出现 %d 次，但 --chart-hit 定义只有 %d 处：仍有硬编码未收进令牌", total, defs)
+	}
+}
+
+// TestDrawerVariant 钉住 UI-17 的抽屉变体：请求上下文与账号响应测试改右侧抽屉，
+// 但必须保留 .dlg 类（弹窗基座的 role/aria/焦点管理与既有契约都挂在 .dlg 上）。
+func TestDrawerVariant(t *testing.T) {
+	html, _ := readPanelHTMLAndJS(t)
+	for _, id := range []string{"evCtxVeil", "accTestVeil"} {
+		i := strings.Index(html, `id="`+id+`"`)
+		if i < 0 {
+			t.Fatalf("找不到 %s", id)
+		}
+		seg := html[i-60 : i+400]
+		if !strings.Contains(seg, "veil-drawer") {
+			t.Errorf("%s 未挂 veil-drawer 类（否则仍居中弹出）", id)
+		}
+		if !strings.Contains(seg, `class="dlg drawer"`) {
+			t.Errorf("%s 的弹窗容器应为 class=\"dlg drawer\"（保留 .dlg 契约）", id)
+		}
+	}
+	for _, want := range []string{
+		".veil.veil-drawer.on {",
+		".dlg.drawer {",
+		"@keyframes drawer-in",
+		"prefers-reduced-motion: reduce) { .dlg.drawer { animation: none; } }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少抽屉样式 %q", want)
+		}
+	}
+}

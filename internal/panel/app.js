@@ -6586,7 +6586,7 @@ function renderPackages(d, detailLimit) {
       ' 个包 · 占最高 ' + (Number(a.remain || 0) / maxRemain * 100).toFixed(0) + '%' +
       (PLAN_LABELS[a.plan] ? ' · ' + PLAN_LABELS[a.plan] : '') + '</div>' +
       '<div class="mixbar">' + bar + '</div>' +
-      '<div class="pk-legend">' + legend + '</div>' +
+      '<div class="pk-card-legend">' + legend + '</div>' +
       '</div>';
   }).join('');
 
