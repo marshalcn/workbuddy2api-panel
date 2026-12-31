@@ -3217,6 +3217,7 @@ async function loadConfig() {
     $('cfgNote').textContent = cfgNotes.join('；');
     refreshEffortDowngradeNote(); // 回填后按当前值算一次降级提示
     if (typeof applyCfgRealmFilter === 'function') applyCfgRealmFilter();
+    if (typeof applyCfgGroupFilter === 'function') applyCfgGroupFilter();
     loadCacheStats(); // 配置页顺带刷新模型缓存时间统计（失败不影响配置回填）
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
 }
@@ -3434,6 +3435,41 @@ if ($('btnCacheStatsRefresh')) $('btnCacheStatsRefresh').onclick = loadCacheStat
 // 故切换仅控制可见性、不丢字段。域名 base 等各域独立配置由此分开关，与账号池
 // 已有的 accRealmTabs 同构。
 let cfgRealmFilter = 'all';
+let cfgGroup = 'entry';
+function updateCfgSharedHint() {
+  const hint = $('cfgSharedHint');
+  if (!hint) return;
+  let hasRealm = false;
+  try {
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('#cfgForm [data-realm]').forEach(el => {
+        if (!el || (el.closest && el.closest('#cfgRealmTabs'))) return;
+        const panel = el.closest ? el.closest('[data-cfg-panel]') : null;
+        if (panel && panel.getAttribute('data-cfg-panel') === cfgGroup) hasRealm = true;
+      });
+    }
+  } catch (e) { /* DOM 桩缺少 closest/querySelectorAll 时不影响分组切换 */ }
+  hint.hidden = hasRealm;
+  if (hint.style) hint.style.display = hasRealm ? 'none' : '';
+}
+function applyCfgGroupFilter() {
+  try {
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('#view-config [data-cfg-panel]').forEach(el => {
+        const on = el.getAttribute('data-cfg-panel') === cfgGroup;
+        el.hidden = !on;
+        if (el.style) el.style.display = on ? '' : 'none';
+      });
+    }
+  } catch (e) { /* DOM 桩缺少 querySelectorAll 时不影响其它页面逻辑 */ }
+  const tabs = $('cfgGroupTabs');
+  if (tabs) tabs.querySelectorAll('button[data-cfg-group]').forEach(b => {
+    const on = b.dataset.cfgGroup === cfgGroup;
+    if (b.classList) b.classList.toggle('on', on);
+    if (b.setAttribute) b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  updateCfgSharedHint();
+}
 function applyCfgRealmFilter() {
   // tab 按钮自己也带 data-realm（记录它代表哪个域），必须跳过：否则同一段逻辑在
   // 选「国际版」时会把「全部」「国内版」两个按钮一起隐藏，tab 栏看起来就塌了。
@@ -3444,6 +3480,7 @@ function applyCfgRealmFilter() {
   });
   const tabs = $('cfgRealmTabs');
   if (tabs) tabs.querySelectorAll('button[data-realm]').forEach(b => b.classList.toggle('on', b.dataset.realm === cfgRealmFilter));
+  if (typeof updateCfgSharedHint === 'function') updateCfgSharedHint();
 }
 if ($('cfgRealmTabs')) {
   $('cfgRealmTabs').addEventListener('click', ev => {
@@ -3457,6 +3494,15 @@ if ($('cfgRealmTabs')) {
     applyCfgRealmFilter();
   });
   applyCfgRealmFilter();
+}
+if ($('cfgGroupTabs')) {
+  $('cfgGroupTabs').addEventListener('click', ev => {
+    const btn = ev.target.closest('button[data-cfg-group]');
+    if (!btn) return;
+    cfgGroup = btn.dataset.cfgGroup;
+    applyCfgGroupFilter();
+  });
+  applyCfgGroupFilter();
 }
 $('cfgForm').onsubmit = async ev => {
   ev.preventDefault();
