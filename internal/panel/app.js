@@ -1295,11 +1295,15 @@ function renderAccounts(list) {
     return;
   }
 
-  // 「探活」是冻结态专属动作，占独立槽位；整表没有冻结账号时连那一列都不占，
-  // 否则中间会空出一条无意义的缝。判定式与行内 cool 同源（只看是否 > 0）。
-  const nowF = Date.now();
-  const anyFrozen = filtered.some(s => s.disabled || Math.max(s.cool_remaining_sec || 0,
-    (new Date(s.breaker_until || 0) - nowF) / 1000, (new Date(s.degrade_until || 0) - nowF) / 1000) > 0);
+  // 轮询数字跳变高亮（UI-19）：重画前先记下每行各单元格的旧文本，重画后比对。
+  const accPrev = {};
+  try {
+    if (tb && typeof tb.querySelectorAll === 'function') {
+      tb.querySelectorAll('tr[data-uid]').forEach(tr => {
+        accPrev[tr.dataset.uid] = [...tr.children].map(td => (td.textContent || '').trim());
+      });
+    }
+  } catch (_) { /* DOM 桩环境忽略 */ }
   setHTML(tb, filtered.map(s => {
     const bl = (new Date(s.breaker_until || 0) - Date.now()) / 1000;
     const dg = (new Date(s.degrade_until || 0) - Date.now()) / 1000;
@@ -1409,7 +1413,7 @@ function renderAccounts(list) {
       (s.enterprise ? ' <span class="realm-tag">企业版</span>' : '') +
       (s.api_key ? ' <span class="realm-tag">API Key</span>' : '');
     const picked = accSel.has(String(s.uid));
-    return '<tr class="' + cls + (picked ? ' sel-on' : '') + '" title="uid: ' + esc(s.uid) + '">' +
+    return '<tr class="' + cls + (picked ? ' sel-on' : '') + '" data-uid="' + esc(s.uid) + '" title="uid: ' + esc(s.uid) + '">' +
       '<td class="mark" aria-hidden="true"><i></i></td>' +
       '<td class="sel"><input type="checkbox" data-acc-sel="' + esc(s.uid) + '"' +
         (picked ? ' checked' : '') + ' aria-label="选择 ' +
@@ -1456,6 +1460,23 @@ function renderAccounts(list) {
           '</div><div class="acts-menu" role="menu" hidden>' + menuItems + '</div></td></tr>';
       })();
   }).join(''));
+  try {
+    if (tb && typeof tb.querySelectorAll === 'function') {
+      tb.querySelectorAll('tr[data-uid]').forEach(tr => {
+        const old = accPrev[tr.dataset.uid];
+        if (!old) return;
+        [...tr.children].forEach((td, i) => {
+          if (i >= old.length) return;
+          const nv = (td.textContent || '').trim();
+          if (!nv || nv === old[i]) return;
+          const a = parseFloat(old[i].replace(/[^0-9.\-]/g, ''));
+          const b = parseFloat(nv.replace(/[^0-9.\-]/g, ''));
+          if (!isFinite(a) || !isFinite(b) || a === b) return;
+          td.classList.add(b > a ? 'flash-up' : 'flash-down');
+        });
+      });
+    }
+  } catch (_) { /* DOM 桩环境忽略 */ }
 }
 
 // renderModelLocks 模型锁池：哪些模型不能用、锁了几个号、还要锁多久。后端已按

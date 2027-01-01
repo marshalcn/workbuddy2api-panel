@@ -816,6 +816,12 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 }
 .savebar .grow { flex: 1; }
 .restart-note { color: var(--warn); font-size: 12.5px; }
+/* ── 轮询数字变化高亮（UI-19）：只做底色淡变、不动布局；减动效下关掉 ─────── */
+@keyframes flash-up { from { background: color-mix(in srgb, var(--ok) 26%, transparent); } to { background: transparent; } }
+@keyframes flash-down { from { background: color-mix(in srgb, var(--bad) 24%, transparent); } to { background: transparent; } }
+.flash-up { animation: flash-up 900ms ease-out; }
+.flash-down { animation: flash-down 900ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .flash-up, .flash-down { animation: none; } }
 /* ── 小工具类（UI-13：把 #view-config 里的内联 style 收进来）────────── */
 .w-340 { max-width: 340px; }
 .mt-n2 { margin-top: -2px; }
