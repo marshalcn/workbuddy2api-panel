@@ -9095,14 +9095,14 @@ $('proxyBody').addEventListener('click', async ev => {
     $('proxyName').value = item.name;
     $('proxyURL').value = item.url;
     $('proxyPassword').value = '';
-    $('proxyEditor').hidden = false;
+    openVeil('proxyEditorVeil');
     $('proxyName').focus();
     return;
   }
   button.disabled = true;
   try {
     await api('proxies/' + encodeURIComponent(id) + (action === 'check' ? '/check' : ''), { method: action === 'check' ? 'POST' : 'DELETE' });
-    if (action === 'remove' && proxyEditID === id) { proxyEditID = null; $('proxyEditor').hidden = true; }
+    if (action === 'remove' && proxyEditID === id) { proxyEditID = null; closeVeil('proxyEditorVeil'); }
     toast(action === 'check' ? '检测已排队' : '代理已删除', 'ok');
     await loadProxies();
   } catch (e) { toast(e.message, 'err'); }
@@ -9121,7 +9121,7 @@ $('proxyBody').addEventListener('change', async ev => {
 $('proxyCancel').onclick = () => {
   const id = proxyEditID;
   proxyEditID = null;
-  $('proxyEditor').hidden = true;
+  closeVeil('proxyEditorVeil');
   $('proxyPassword').value = '';
   const origin = [...$('proxyBody').querySelectorAll('[data-proxy-action="edit"]')].find(el => el.dataset.id === id);
   (origin || $('proxyAdd')).focus();

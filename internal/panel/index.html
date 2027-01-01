@@ -1875,6 +1875,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .cmd-ft { padding: 8px 14px; }
 /* 任务中心分区页签（UI-14）：与其它 vtabs 同形，一次只显示一个分区 */
 .tc-tabs { margin-bottom: 14px; }
+.proxy-sub-hd { margin: 12px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.proxy-sub-hd:first-of-type { margin-top: 4px; }
 /* 快捷键帮助（UI-18） */
 .dlg-help { width: min(460px, 100vw); }
 .kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 12px; font-size: 13px; }
@@ -2275,18 +2277,6 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
           <button type="button" class="primary" id="proxyImport">添加</button>
           <div class="proxy-result" id="proxyImportResults" role="status"></div>
         </details>
-        <section class="proxy-section" id="proxyEditor" hidden aria-label="编辑代理">
-          <h3>编辑代理</h3>
-          <div class="proxy-fields">
-            <label>名称<input id="proxyName" maxlength="128"></label>
-            <label class="wide">代理地址<input id="proxyURL" spellcheck="false" autocomplete="off"></label>
-            <label>密码<input id="proxyPassword" type="password" autocomplete="new-password" placeholder="留空保持原值"></label>
-          </div>
-          <div class="proxy-actions">
-            <button type="button" class="primary" id="proxySave">保存</button>
-            <button type="button" id="proxyCancel">取消</button>
-          </div>
-        </section>
         <div class="proxy-section bleed">
           <div class="tbl-wrap">
             <table class="acc proxy-table">
@@ -2300,17 +2290,16 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
             <button type="button" class="icon" id="proxyNext" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
           </div>
         </div>
-        <!-- realm 级默认出口（issue #39 P3）：账号行没显式绑定时取这里 -->
-        <details class="proxy-section" id="proxyRealmPanel">
-          <summary>分区默认出口</summary>
+        <!-- 域默认出口 + 自动测活设置合并成一块（UI-14）：低频设置不该占两行折叠 -->
+        <details class="proxy-section" id="proxyHealthSettings">
+          <summary>健康与绑定设置</summary>
+          <h4 class="proxy-sub-hd">分区默认出口</h4>
           <div class="proxy-fields">
             <label>国内版（cn）<select id="proxyRealmCn"></select></label>
             <label>国际版（global）<select id="proxyRealmGlobal"></select></label>
           </div>
           <div class="note">只对没在账号行单独指定代理的账号生效（账号绑定优先）；留「默认随机」= 从可用代理里挑。</div>
-        </details>
-        <details class="proxy-section" id="proxyHealthPanel">
-          <summary>自动测活设置</summary>
+          <h4 class="proxy-sub-hd">自动测活</h4>
           <div class="proxy-fields" id="proxyHealthFields">
             <label class="wide">检测 URL<input id="proxyHealthURL" type="url"></label>
             <label>检测间隔（秒）<input id="proxyInterval" type="number" min="1" max="86400" value="60"></label>
@@ -3826,6 +3815,25 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
     </div>
     <footer class="cmd-ft">
       <span class="hint">↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+    </footer>
+  </div>
+</div>
+
+<!-- 代理编辑抽屉（UI-14/UI-17）：从原 #proxyEditor 内联区域改右侧抽屉；
+     .box 有 backdrop-filter/overflow:clip，fixed 遮罩不能放里面，所以提到 body 层 -->
+<div class="veil veil-drawer" id="proxyEditorVeil">
+  <div class="dlg drawer" id="proxyEditor" role="dialog" aria-modal="true" aria-labelledby="proxyEditorTitle">
+    <header><h3 id="proxyEditorTitle">编辑代理</h3></header>
+    <div class="body">
+      <div class="proxy-fields">
+            <label>名称<input id="proxyName" maxlength="128"></label>
+            <label class="wide">代理地址<input id="proxyURL" spellcheck="false" autocomplete="off"></label>
+            <label>密码<input id="proxyPassword" type="password" autocomplete="new-password" placeholder="留空保持原值"></label>
+          </div>
+    </div>
+    <footer>
+      <button type="button" class="primary" id="proxySave">保存</button>
+      <button type="button" id="proxyCancel">取消</button>
     </footer>
   </div>
 </div>

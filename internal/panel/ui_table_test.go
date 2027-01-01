@@ -126,7 +126,7 @@ func TestStyleDebtCleanup(t *testing.T) {
 // 但必须保留 .dlg 类（弹窗基座的 role/aria/焦点管理与既有契约都挂在 .dlg 上）。
 func TestDrawerVariant(t *testing.T) {
 	html, _ := readPanelHTMLAndJS(t)
-	for _, id := range []string{"evCtxVeil", "accTestVeil", "taskVeil"} {
+	for _, id := range []string{"evCtxVeil", "accTestVeil", "taskVeil", "proxyEditorVeil"} {
 		i := strings.Index(html, `id="`+id+`"`)
 		if i < 0 {
 			t.Fatalf("找不到 %s", id)
@@ -306,5 +306,31 @@ func TestHorizontalScrollHintsAndLogExport(t *testing.T) {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js 缺少 %q", want)
 		}
+	}
+}
+
+// TestProxyFoldMerge UI-14：代理池的折叠区收敛到 2 个（批量添加 + 健康与绑定设置），
+// 域默认出口与自动测活合进后者的 sub-section；字段 id 全部保留。
+func TestProxyFoldMerge(t *testing.T) {
+	html, _ := readPanelHTMLAndJS(t)
+	a := strings.Index(html, `<section class="view" id="view-proxies"`)
+	b := strings.Index(html, `<section class="view" id="view-taskscenter"`)
+	seg := html[a:b]
+	if n := strings.Count(seg, "<details"); n != 2 {
+		t.Errorf("代理页折叠区应为 2 个，实际 %d 个", n)
+	}
+	for _, want := range []string{
+		`id="proxyImportPanel"`, `id="proxyHealthSettings"`,
+		`<h4 class="proxy-sub-hd">分区默认出口</h4>`, `<h4 class="proxy-sub-hd">自动测活</h4>`,
+		`id="proxyRealmCn"`, `id="proxyRealmGlobal"`, `id="proxyHealthURL"`,
+		`id="proxyHealthSave"`, `id="proxyEditor"`, `id="proxyEditorVeil"`,
+		".proxy-sub-hd { margin: 12px 0 8px;",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	if strings.Contains(seg, `id="proxyRealmPanel"`) || strings.Contains(seg, `id="proxyHealthPanel"`) {
+		t.Error("旧的 proxyRealmPanel / proxyHealthPanel 折叠应已合并")
 	}
 }
