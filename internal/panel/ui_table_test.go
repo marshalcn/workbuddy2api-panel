@@ -244,3 +244,29 @@ func TestEventFilterLayering(t *testing.T) {
 		}
 	}
 }
+
+// TestNoInlineStylesInMarkup UI-14/UI-20 收尾：index.html 的元素上不再有内联 style=。
+// 全部归到 CSS 类（工具类 w-340/mt-*/mb-*/minw-*/fs-12/c-contents 等或 ID 规则）。
+func TestNoInlineStylesInMarkup(t *testing.T) {
+	html, _ := readPanelHTMLAndJS(t)
+	re := regexp.MustCompile(`<[a-zA-Z][^>]*\sstyle="[^"]*"`)
+	if hits := re.FindAllString(html, -1); len(hits) > 0 {
+		for _, h := range hits {
+			if len(h) > 120 {
+				h = h[:120] + "…"
+			}
+			t.Errorf("index.html 仍有内联 style：%s", h)
+		}
+	}
+	// 工具类得在样式表里真定义过
+	for _, want := range []string{
+		".row-inline {", ".mb-12 {", ".mb-8 {", ".minw-210 {", ".minw-280 {",
+		".minw-190 {", ".w-100 {", ".fs-12 {", ".c-contents {", ".pt-10 {",
+		".cur-default {", ".pad-scroll {", ".ta-mono {", ".w-340 {",
+		".add-proxy-select {", "#btnAdd svg {",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少工具类 %q", want)
+		}
+	}
+}

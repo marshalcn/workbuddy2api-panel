@@ -844,6 +844,20 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 .tone-warn { color: var(--warn); }
 .ta-mono { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; min-height: 96px; }
 .pad-scroll { overflow: auto; }
+.row-inline { display: flex; align-items: center; gap: 6px; }
+.mb-12 { margin-bottom: 12px; }
+.minw-190 { min-width: 190px; }
+.minw-210 { min-width: 210px; }
+.minw-280 { min-width: 280px; }
+.w-100 { width: 100%; }
+.fs-12 { font-size: 12px; }
+.c-contents { display: contents; }
+.push-up-2 { margin-top: -4px; }
+.pt-10 { padding-top: 10px; }
+.cur-default { cursor: default; }
+/* 「添加账号」按钮的 + 图标；添加账号弹窗的出口下拉 */
+#btnAdd svg { vertical-align: -2px; margin-right: 4px; }
+.add-proxy-select { width: auto; min-width: 240px; max-width: 100%; padding: 4px 8px; font-size: 12.5px; }
 /* ── 配置页：页内锚点目录 + 未保存指示（UI-13）──────────────────────── */
 .cfg-toc { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 0 0 10px;
   scrollbar-width: none; }
@@ -1301,7 +1315,7 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
 .ev-more #btnEventClearFilters { width: 100%; justify-content: center; }
 .events-filter-group select { width: auto; min-width: 116px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12.5px; outline: none; }
 .event-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-/* 列宽（原为 15 个 <th style="min-width:…">，按表头列序） */
+/* 列宽（原为 15 个表头内联 min-width，按表头列序；UI-12/UI-16 收进这里） */
 .event-table thead th:nth-child(1) { min-width: 90px; }
 .event-table thead th:nth-child(2) { min-width: 110px; }
 .event-table thead th:nth-child(3) { min-width: 120px; }
@@ -2109,7 +2123,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           </span>
           <button class="xs" id="btnCheckinAll">全部签到</button>
           <button type="button" class="xs primary" id="btnAdd" title="添加账号" aria-label="添加账号">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><path d="M8 3.5v9M3.5 8h9"/></svg>添加账号</button>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>添加账号</button>
           <details class="more" id="accMore">
             <summary title="更多账号操作">更多</summary>
             <div class="more-menu">
@@ -2222,7 +2236,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         <header>
           <h3>代理池 <span class="hint">账号行可单独绑定；未绑定的走分区默认出口</span></h3>
           <span class="grow"></span>
-          <label class="note" style="display:flex;align-items:center;gap:6px">地区
+          <label class="note row-inline">地区
             <select id="proxyRegionFilter" aria-label="按地区筛选代理"></select>
           </label>
           <button type="button" class="xs" id="proxyCheckAll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>全部检测</button>
@@ -2282,7 +2296,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
             <label>每代理绑号上限<input id="proxyMaxBindings" type="number" min="0" max="1000" value="0" title="0 = 不限；只约束按地区自动分配"></label>
             <label>旧式自动绑定改绑（连续不可用分钟）<input id="proxyRebindMinutes" type="number" min="0" max="10080" value="0" title="0 = 关闭；固定地区绑定不受此项影响"></label>
           </div>
-          <div class="note" style="margin-bottom:12px">每代理绑号上限只约束按地区分配；设为 0 不限。「固定地区」绑定在节点被判不健康（连续失败达到阈值）后立即在本地区内换节点，同地区没有可用节点就保持原绑定，绝不跨地区；上面的分钟数只作用于旧式自动分配绑定（0 = 关闭）。手工指定的固定绑定不会自动改绑。</div>
+          <div class="note mb-12">每代理绑号上限只约束按地区分配；设为 0 不限。「固定地区」绑定在节点被判不健康（连续失败达到阈值）后立即在本地区内换节点，同地区没有可用节点就保持原绑定，绝不跨地区；上面的分钟数只作用于旧式自动分配绑定（0 = 关闭）。手工指定的固定绑定不会自动改绑。</div>
           <button type="button" class="primary" id="proxyHealthSave">保存设置</button>
         </details>
       </div>
@@ -2317,7 +2331,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <button class="xs" id="btnLiveReload">立即刷新</button>
         </header>
         <div class="state" id="liveNote">自动拉取所有账号的成长任务进度；上游是分钟级聚合，刷新太快没有意义。</div>
-        <div class="tc-empty" id="liveEmpty" style="display:none">
+        <div class="tc-empty" id="liveEmpty" hidden>
           <div class="t">还没有数据</div>
           <div class="d">点「立即刷新」拉一次。</div>
         </div>
@@ -2787,15 +2801,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </header>
         <div class="pad">
           <div class="inline">
-            <label class="fld" style="min-width:210px"><span class="lb">客户端</span>
+            <label class="fld minw-210"><span class="lb">客户端</span>
               <select id="acClient" aria-label="客户端"></select></label>
-            <label class="fld" style="min-width:280px"><span class="lb">网关地址</span>
+            <label class="fld minw-280"><span class="lb">网关地址</span>
               <input id="acBase" placeholder="留空 = 按当前访问地址推导"></label>
-            <label class="fld" style="min-width:190px"><span class="lb">默认模型</span>
+            <label class="fld minw-190"><span class="lb">默认模型</span>
               <input id="acModel" placeholder="可留空"></label>
             <button type="button" id="btnAcGen">生成</button>
           </div>
-          <div class="hint" style="margin-top:10px">
+          <div class="hint mt-10">
             只生成「路径 + 片段」，不写盘：面板常跑在远端或容器里，碰不到你浏览器所在机器的配置文件。
           </div>
         </div>
@@ -3804,8 +3818,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
     </header>
     <div class="body">
       <div class="state" id="taskState"><span class="dots">加载中</span></div>
-      <div class="hint" id="taskNote" hidden style="margin-bottom:12px"></div>
-      <div id="taskJobView" hidden style="margin-bottom:12px">
+      <div class="hint mb-12" id="taskNote" hidden></div>
+      <div id="taskJobView" class="mb-12" hidden>
         <div class="state" id="taskJobState" aria-live="polite"></div>
         <details><summary class="hint">查看本次执行结果</summary><div id="taskJobResults"></div></details>
       </div>
@@ -3842,19 +3856,19 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <div id="addTabLogin" class="tab-panel">
         <div id="addPick">
           <div class="realm-row">
-            <span class="hint" style="font-size:12px">站点：</span>
+            <span class="hint fs-12">站点：</span>
             <label class="realm-opt"><input type="radio" name="addSite" value="cn" checked> 国内版（CN）</label>
             <label class="realm-opt"><input type="radio" name="addSite" value="workbuddy"> 国际版（Global）</label>
           </div>
-          <div class="hint" style="font-size:12px;margin-top:2px">国际版登录后，网关自动完成注册地区、激活与试用额度领取，全程无需手动操作。（走 www.workbuddy.ai 桌面端口径）</div>
-          <div class="realm-row" style="padding-top:10px">
-            <label class="realm-opt" for="addProxy" style="cursor:default">出口：</label>
-            <select id="addProxy" aria-label="添加账号出口" style="width:auto;min-width:240px;max-width:100%;padding:4px 8px;font-size:12.5px">
+          <div class="hint fs-12 mt-2">国际版登录后，网关自动完成注册地区、激活与试用额度领取，全程无需手动操作。（走 www.workbuddy.ai 桌面端口径）</div>
+          <div class="realm-row pt-10">
+            <label class="realm-opt cur-default" for="addProxy">出口：</label>
+            <select id="addProxy" class="add-proxy-select" aria-label="添加账号出口">
               <option value="auto">自动选择（随机可用代理）</option>
               <option value="direct">直连</option>
             </select>
           </div>
-          <div class="hint" style="font-size:12px;margin-top:-4px;margin-bottom:8px">可手动指定出口 IP，或选择「固定地区」；添加后账号固定在该地区代理组，节点故障只在本地区内切换。选「自动」时从可用代理里随机挑一条。</div>
+          <div class="hint fs-12 push-up-2 mb-8">可手动指定出口 IP，或选择「固定地区」；添加后账号固定在该地区代理组，节点故障只在本地区内切换。选「自动」时从可用代理里随机挑一条。</div>
         </div>
         <div id="addLoad" class="state" hidden><span class="dots">正在获取授权链接</span></div>
         <div id="addReady" hidden>
@@ -3862,25 +3876,25 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <div class="url" id="addUrl"></div>
           <div class="qrbox" id="addQr" hidden></div>
           <div class="state" id="addPoll"><span class="dots">等待授权完成，自动检测中</span></div>
-          <div class="hint" id="addRoute" hidden style="font-size:12px"></div>
+          <div class="hint fs-12" id="addRoute" hidden></div>
         </div>
         <div id="addDone" class="state ok" hidden></div>
         <div id="addErr" class="state err" hidden></div>
       </div>
       <!-- 静态 API Key -->
       <div id="addTabApiKey" class="tab-panel" hidden>
-        <div class="hint" style="margin-bottom:8px">粘贴 CodeBuddy 平台签发的静态 API Key（ck_/pt_ 前缀）。添加后直接可用、无需浏览器登录；该账号无签到 / 成长任务体系，额度走企业口径。</div>
-        <input type="password" id="apiKeyInput" placeholder="ck_..." autocomplete="off" style="width:100%;margin-bottom:8px">
-        <input type="text" id="apiKeyNickname" placeholder="昵称（可选）" autocomplete="off" style="width:100%;margin-bottom:8px">
-        <input type="text" id="apiKeyUid" placeholder="uid（可选，缺省由 key 派生）" autocomplete="off" style="width:100%;margin-bottom:8px">
+        <div class="hint mb-8">粘贴 CodeBuddy 平台签发的静态 API Key（ck_/pt_ 前缀）。添加后直接可用、无需浏览器登录；该账号无签到 / 成长任务体系，额度走企业口径。</div>
+        <input type="password" id="apiKeyInput" class="w-100 mb-8" placeholder="ck_..." autocomplete="off">
+        <input type="text" id="apiKeyNickname" class="w-100 mb-8" placeholder="昵称（可选）" autocomplete="off">
+        <input type="text" id="apiKeyUid" class="w-100 mb-8" placeholder="uid（可选，缺省由 key 派生）" autocomplete="off">
         <div id="apiKeyDone" class="state ok" hidden></div>
         <div id="apiKeyErr" class="state err" hidden></div>
       </div>
       <!-- 导入 JSON -->
       <div id="addTabImport" class="tab-panel" hidden>
-        <div class="hint" style="margin-bottom:8px">选择 cockpit tools 导出的 JSON 文件（可多选），批量导入账号。文件需为账号数组格式。多文件会先整体校验，全部通过后再统一预览、确认写入。</div>
-        <input type="file" id="importFile" accept=".json" multiple style="margin-bottom:8px">
-        <div id="importPreview" style="margin-bottom:8px" hidden></div>
+        <div class="hint mb-8">选择 cockpit tools 导出的 JSON 文件（可多选），批量导入账号。文件需为账号数组格式。多文件会先整体校验，全部通过后再统一预览、确认写入。</div>
+        <input type="file" id="importFile" class="mb-8" accept=".json" multiple>
+        <div id="importPreview" class="mb-8" hidden></div>
         <div id="importDone" class="state ok" hidden></div>
         <div id="importErr" class="state err" hidden></div>
       </div>
@@ -3905,8 +3919,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <div class="hint">该网关已启用 api_key 鉴权，请输入 config.json 中的密钥。</div>
     </header>
     <div class="body">
-    <form style="display:contents"><input type="password" id="keyInput" placeholder="api_key" autocomplete="off"></form>
-      <div class="state err" id="keyErr" hidden style="margin-top:10px">密钥不正确，请重试。</div>
+    <form class="c-contents"><input type="password" id="keyInput" placeholder="api_key" autocomplete="off"></form>
+      <div class="state err mt-10" id="keyErr" hidden>密钥不正确，请重试。</div>
     </div>
     <footer>
       <span class="grow"></span>
@@ -3972,7 +3986,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <label class="fld"><span class="lb">消息内容</span>
         <input id="accTestMessage" maxlength="200" value="hi" placeholder="hi"></label>
       <div class="hint">响应测试会向该账号发一次真实计费的最小对话请求（默认只发 <code>hi</code>）；不改账号池的冷却 / 熔断 / 权重 / 额度窗口 / 选号状态。</div>
-      <div id="accTestResult" class="hint" hidden style="margin-top:10px"></div>
+      <div id="accTestResult" class="hint mt-10" hidden></div>
     </div>
     <footer>
       <span class="grow"></span>
