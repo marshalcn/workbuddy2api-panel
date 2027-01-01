@@ -626,6 +626,12 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
    .box 已从 overflow:hidden 改为 clip（不建立滚动容器）。只作用于包裹层的直接子表，
    嵌套小表（.pk-sub / .ml-acct）不贴。 */
 .tbl-wrap.fit, .dt-wrap.fit { overflow: visible; }
+/* 横滚时的边缘暗示（UI-16）：JS 按 scrollLeft 给包裹层挂 .can-l/.can-r，越界方向才有内阴影，
+   滚到头自动消失；.fit（放得下）不挂。 */
+.tbl-wrap.can-r, .dt-wrap.can-r { box-shadow: inset -18px 0 16px -16px rgba(0, 0, 0, .30); }
+.tbl-wrap.can-l, .dt-wrap.can-l { box-shadow: inset 18px 0 16px -16px rgba(0, 0, 0, .30); }
+.tbl-wrap.can-l.can-r, .dt-wrap.can-l.can-r {
+  box-shadow: inset 18px 0 16px -16px rgba(0, 0, 0, .30), inset -18px 0 16px -16px rgba(0, 0, 0, .30); }
 .tbl-wrap.fit > table > thead th, .dt-wrap.fit > table > thead th {
   position: sticky; top: var(--topbar-h, 54px); z-index: 2;
   background: var(--surface-2); }
@@ -1313,6 +1319,10 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
 .ev-more select { flex: 1 1 auto; min-width: 0; }
 .ev-more .trange { width: 100%; }
 .ev-more #btnEventClearFilters { width: 100%; justify-content: center; }
+/* 运行日志导出菜单（UI-12）：区间下拉 + 导出按钮竖排 */
+.log-export-menu { min-width: 190px; }
+.log-export-menu label { font-size: 11.5px; color: var(--ink-3); }
+.log-export-menu select, .log-export-menu button { width: 100%; }
 .events-filter-group select { width: auto; min-width: 116px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12.5px; outline: none; }
 .event-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 /* 列宽（原为 15 个表头内联 min-width，按表头列序；UI-12/UI-16 收进这里） */
@@ -3756,12 +3766,18 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
               <button class="xs chip" data-ch="sys">系统</button>
             </span>
             <span class="note" id="logNote">每频道最近 500 行；已按天落盘，重启后自动回填，可按区间导出</span>
-            <select id="logExportDays" aria-label="导出区间">
-              <option value="1">今天</option>
-              <option value="3" selected>最近 3 天</option>
-              <option value="7">最近 7 天</option>
-            </select>
-            <button class="xs" id="btnLogExport">导出 ZIP</button>
+            <details class="more" id="logExportMore">
+              <summary title="按区间导出运行日志（ZIP，落盘文件打包）">导出</summary>
+              <div class="more-menu log-export-menu">
+                <label for="logExportDays">导出区间</label>
+                <select id="logExportDays" aria-label="导出区间">
+                  <option value="1">今天</option>
+                  <option value="3" selected>最近 3 天</option>
+                  <option value="7">最近 7 天</option>
+                </select>
+                <button type="button" class="xs" id="btnLogExport">导出 ZIP</button>
+              </div>
+            </details>
             <button class="xs" id="btnLogPin">自动滚动：开</button>
           </header>
           <pre id="logBox"></pre>
@@ -3849,8 +3865,8 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
 </div>
 
 <!-- 积分任务 -->
-<div class="veil" id="taskVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle">
+<div class="veil veil-drawer" id="taskVeil">
+  <div class="dlg drawer" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle">
     <header>
       <h3 id="taskDlgTitle">账号任务 <span class="hint" id="taskWho"></span></h3>
       <div class="hint">操作随账号能力开放；「领取」仅在进度达标后可用。</div>

@@ -11341,6 +11341,13 @@ function syncTblWrapFit() {
     document.querySelectorAll('.tbl-wrap, .dt-wrap').forEach(w => {
       const fit = w.scrollWidth <= w.clientWidth + 1;
       if (w.classList) w.classList.toggle('fit', fit);
+      // 横滚边缘暗示（UI-16）：该方向还有可滚内容才挂 .can-l/.can-r
+      const canL = !fit && w.scrollLeft > 1;
+      const canR = !fit && w.scrollLeft + w.clientWidth < w.scrollWidth - 1;
+      if (w.classList) {
+        w.classList.toggle('can-l', canL);
+        w.classList.toggle('can-r', canR);
+      }
     });
   } catch (_) { /* DOM 桩环境忽略 */ }
 }
@@ -11355,6 +11362,12 @@ function syncTblWrapFit() {
     }
     // 表格是异步重画的：低频补扫（很便宜，只是读一下 scrollWidth）
     setInterval(syncTblWrapFit, 1500);
+    // 横滚时即时更新左右暗示（scroll 不冒泡，用捕获阶段）
+    document.addEventListener('scroll', ev => {
+      const t = ev.target;
+      if (!t || !t.classList || !t.classList.contains) return;
+      if (t.classList.contains('tbl-wrap') || t.classList.contains('dt-wrap')) syncTblWrapFit();
+    }, true);
   } catch (_) { /* DOM 桩环境忽略 */ }
 })();
 

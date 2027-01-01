@@ -126,7 +126,7 @@ func TestStyleDebtCleanup(t *testing.T) {
 // 但必须保留 .dlg 类（弹窗基座的 role/aria/焦点管理与既有契约都挂在 .dlg 上）。
 func TestDrawerVariant(t *testing.T) {
 	html, _ := readPanelHTMLAndJS(t)
-	for _, id := range []string{"evCtxVeil", "accTestVeil"} {
+	for _, id := range []string{"evCtxVeil", "accTestVeil", "taskVeil"} {
 		i := strings.Index(html, `id="`+id+`"`)
 		if i < 0 {
 			t.Fatalf("找不到 %s", id)
@@ -267,6 +267,44 @@ func TestNoInlineStylesInMarkup(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html 缺少工具类 %q", want)
+		}
+	}
+}
+
+// TestHorizontalScrollHintsAndLogExport UI-16 横滚边缘暗示 + UI-12 导出菜单：
+// 横滚容器按 scrollLeft 挂 .can-l/.can-r（内阴影提示还能往哪滚），滚动时即时更新；
+// 运行日志导出区间与按钮收进「导出 ▾」菜单（#logExportDays/#btnLogExport 保留 id）。
+func TestHorizontalScrollHintsAndLogExport(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		".tbl-wrap.can-r, .dt-wrap.can-r { box-shadow: inset -18px 0 16px -16px rgba(0, 0, 0, .30); }",
+		".tbl-wrap.can-l, .dt-wrap.can-l { box-shadow: inset 18px 0 16px -16px rgba(0, 0, 0, .30); }",
+		".tbl-wrap.can-l.can-r, .dt-wrap.can-l.can-r {",
+		`<details class="more" id="logExportMore">`,
+		`<div class="more-menu log-export-menu">`,
+		`id="logExportDays"`, `id="btnLogExport"`,
+		".log-export-menu select, .log-export-menu button { width: 100%; }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	// 导出区间/按钮要在菜单里（#logExportMore 之后出现）
+	iMore := strings.Index(html, `id="logExportMore"`)
+	for _, id := range []string{"logExportDays", "btnLogExport"} {
+		if k := strings.Index(html, `id="`+id+`"`); k < iMore {
+			t.Errorf("%s 应放进导出菜单里", id)
+		}
+	}
+	for _, want := range []string{
+		"const canL = !fit && w.scrollLeft > 1;",
+		"const canR = !fit && w.scrollLeft + w.clientWidth < w.scrollWidth - 1;",
+		"w.classList.toggle('can-l', canL);",
+		"document.addEventListener('scroll', ev => {",
+		"if (t.classList.contains('tbl-wrap') || t.classList.contains('dt-wrap')) syncTblWrapFit();",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
 		}
 	}
 }
