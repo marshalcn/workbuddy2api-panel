@@ -843,6 +843,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 .m-8-4 { margin: 8px 0 4px; }
 .tone-warn { color: var(--warn); }
 .ta-mono { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; min-height: 96px; }
+.pad-scroll { overflow: auto; }
 /* ── 配置页：页内锚点目录 + 未保存指示（UI-13）──────────────────────── */
 .cfg-toc { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 0 0 10px;
   scrollbar-width: none; }
@@ -911,6 +912,14 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) { .dlg.drawer { animation: none; } }
 #evCtxVeil .dlg { width: min(640px, 100vw); }
 #accTestVeil .dlg { width: min(480px, 100vw); }
+/* 弹窗宽度（UI-17/UI-20：原先写在 7 个 .dlg 的内联 style 里，挪成 ID 规则并带 100vw 兜底） */
+#taskVeil .dlg { width: min(940px, 100vw); }
+#keyVeil .dlg { width: min(420px, 100vw); }
+#ruleVeil .dlg { width: min(820px, 100vw); }
+#accRuleVeil .dlg { width: min(520px, 100vw); }
+#accPickVeil .dlg { width: min(620px, 100vw); }
+#mrlVeil .dlg { width: min(720px, 100vw); }
+#remarkVeil .dlg { width: min(760px, 100vw); }
 .dlg.drawer .body { flex: 1 1 auto; min-height: 0; }
 .dlg.drawer footer { position: sticky; bottom: 0; background: var(--glass-raise); }
 
@@ -999,12 +1008,8 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
   .kpis.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .kpis.k8 { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .kpis.pk-kpis { padding: 0; margin-bottom: 18px; }
-  .kpis.pk-kpis .kpi {
-    background: var(--glass-panel); border: 1px solid var(--glass-line);
-    backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
-    -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat));
-    box-shadow: var(--shadow-panel);
-  }
+  /* UI-15：KPI 卡统一材质——不再给 pk-kpis 单独上玻璃（全是卡片就成了一屏 blur 层），
+     所有 .kpi 共享下面 .kpi 的实底 + 左侧色条。 */
   /* 8 张 KPI 只在 ≥1501px 一行排 8 列；1200–1500 的中等视口排 8 列会把标题/数值挤到裁切。 */
   @media (max-width: 1500px) {
     .kpis.k8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -1014,10 +1019,11 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
     .kpis.k8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   @media (max-width: 700px) { .kpis, .kpis.k4, .kpis.k8 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* 所有 KPI 卡同一材质（UI-15）：实底 + 左侧 3px 色条；玻璃只做在容器层。 */
   .kpi {
     position: relative; min-width: 0; overflow: hidden;
     background: var(--surface-2); border: 1px solid var(--line-soft);
-    border-radius: 10px; padding: 11px 14px 12px 16px;
+    border-radius: var(--r-md); padding: 11px 14px 12px 16px;
   }
   .kpi::before {
     content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
@@ -2750,7 +2756,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <button class="xs" id="btnQuotaScan">立即扫描一次</button>
         </header>
         <div class="pad">
-          <div class="hint" style="margin-bottom:8px">
+          <div class="hint mb-8">
             不等 429 才知情：按周期为每条「账号 × 模型」配额线发一个最小请求，
             撞到额度上限就把该模型记为冷却。默认关闭（这是真计费请求）。
             开关、周期与每轮条数在「配置」页的「<b>主动额度扫描</b>」块里改。
@@ -2762,7 +2768,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         <header><h3>配额线</h3><span class="grow"></span>
           <input id="qsQ" type="search" class="xs" placeholder="搜索 uid / 模型" aria-label="搜索配额线">
         </header>
-        <div class="pad" style="overflow:auto">
+        <div class="pad pad-scroll">
           <table class="acc" id="qsTable">
             <thead><tr>
               <th>账号</th><th>模型</th><th>域</th><th>状态</th>
@@ -3791,7 +3797,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 积分任务 -->
 <div class="veil" id="taskVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle" style="width:940px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle">
     <header>
       <h3 id="taskDlgTitle">账号任务 <span class="hint" id="taskWho"></span></h3>
       <div class="hint">操作随账号能力开放；「领取」仅在进度达标后可用。</div>
@@ -3893,7 +3899,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 密钥 -->
 <div class="veil" id="keyVeil" data-lock="1">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="keyDlgTitle" style="width:420px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="keyDlgTitle">
     <header>
       <h3 id="keyDlgTitle">需要访问密钥</h3>
       <div class="hint">该网关已启用 api_key 鉴权，请输入 config.json 中的密钥。</div>
@@ -3929,8 +3935,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 </div>
 
 <!-- 账号备注与分组（都存服务端 state.json）；账号池与用量两个视图同步显示 -->
-<div class="veil" id="remarkVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="remarkDlgTitle" style="width:760px">
+<div class="veil veil-drawer" id="remarkVeil">
+  <div class="dlg drawer" role="dialog" aria-modal="true" aria-labelledby="remarkDlgTitle">
     <header>
       <h3 id="remarkDlgTitle">账号备注与分组</h3>
       <div class="hint">备注与分组都存服务端（state.json），换浏览器 / 清缓存都保留；账号池与用量页会同时显示「备注 + 原昵称」。留空即清除该账号的备注或分组。<br>
@@ -3996,7 +4002,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 <!-- >>> modelrules-dlg -->
 <!-- 模型规则编辑：一批模型的黑/白名单，挂到账号上生效。 -->
 <div class="veil" id="ruleVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ruleTitle" style="width:820px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ruleTitle">
     <header>
       <h3 id="ruleTitle">新建规则</h3>
     </header>
@@ -4030,7 +4036,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 账号挂规则：勾选要应用的规则集合，整体替换 -->
 <div class="veil" id="accRuleVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accRuleTitle" style="width:520px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accRuleTitle">
     <header>
       <h3 id="accRuleTitle">配置规则</h3>
       <div class="hint">可挂多条，黑名单优先；全不勾 = 不受限制。</div>
@@ -4046,7 +4052,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
 <!-- 按规则批量挂账号：规则卡片上的「应用」，一次勾一批账号（账号多的池子用） -->
 <div class="veil" id="accPickVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accPickTitle" style="width:620px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="accPickTitle">
     <header>
       <h3 id="accPickTitle">应用规则</h3>
       <div class="hint">勾上＝挂这条规则，取消＝摘掉；账号原有的其它规则不受影响。</div>
@@ -4074,7 +4080,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 <!-- >>> modellimits-dlg -->
 <!-- 限流编辑：一个 (域, 模型) 的配额与降级链；弹窗里可以直接预览推算结果。 -->
 <div class="veil" id="mrlVeil">
-  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mrlDlgTitle" style="width:720px">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mrlDlgTitle">
     <header>
       <h3 id="mrlDlgTitle">设置限流</h3>
       <div class="hint" id="mrlDlgSub"></div>

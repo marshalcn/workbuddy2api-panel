@@ -139,6 +139,24 @@ func TestDrawerVariant(t *testing.T) {
 			t.Errorf("%s 的弹窗容器应为 class=\"dlg drawer\"（保留 .dlg 契约）", id)
 		}
 	}
+	// 备注编辑器也走抽屉（UI-17）
+	if !strings.Contains(html, `<div class="veil veil-drawer" id="remarkVeil">`) {
+		t.Error("#remarkVeil 应改为右侧抽屉（veil-drawer）")
+	}
+	// 弹窗宽度不再写在内联 style 里（挪成 ID 规则并带 100vw 兜底）
+	if regexp.MustCompile(`class="dlg[^"]*"[^>]*style="width`).MatchString(html) {
+		t.Error("还有 .dlg 用内联 style 写宽度")
+	}
+	for _, want := range []string{
+		"#taskVeil .dlg { width: min(940px, 100vw); }",
+		"#keyVeil .dlg { width: min(420px, 100vw); }",
+		"#remarkVeil .dlg { width: min(760px, 100vw); }",
+		"#mrlVeil .dlg { width: min(720px, 100vw); }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少弹窗宽度规则 %q", want)
+		}
+	}
 	for _, want := range []string{
 		".veil.veil-drawer.on {",
 		".dlg.drawer {",
