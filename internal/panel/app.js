@@ -11440,6 +11440,20 @@ function syncTblWrapFit() {
   } catch (_) { /* DOM 桩环境忽略 */ }
 })();
 
+/* 用量 / 积分构成 / 余额趋势的共用页签条（UI-15 折中）：只做视图跳转（写 hash），
+   三个视图与各自的深链（#usage / #packages / #balhist）全部保留。 */
+(function initCrossTabs() {
+  try {
+    document.addEventListener('click', ev => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('button[data-cross]') : null;
+      if (!b) return;
+      const v = b.dataset.cross;
+      if (!v || v === view) return;
+      go(v, { push: true });
+    });
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
+
 /* 任务中心分区页签（UI-14）：视频/3D · 实时 · 成长，一次只显示一个（data-tc-panel）；
    选中的分区记在本机偏好 tcTab，刷新/重开保持。 */
 (function initTcTabs() {

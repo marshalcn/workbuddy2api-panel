@@ -334,3 +334,54 @@ func TestProxyFoldMerge(t *testing.T) {
 		t.Error("旧的 proxyRealmPanel / proxyHealthPanel 折叠应已合并")
 	}
 }
+
+// TestSecondaryPagePolish UI-14 收尾：模型页「最大输出」说明折叠成 details
+// （页头只留一句短提示），接入页顶部加三步视觉引导。
+func TestSecondaryPagePolish(t *testing.T) {
+	html, _ := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		`<h3>模型能力 <span class="hint">上游返回的最大输出仅供参考</span></h3>`,
+		`<details class="md-cap-adv" id="mdCapAdv">`,
+		`<summary>关于「最大输出」列的准确性（点击展开）</summary>`,
+		`.md-cap-adv { padding: 10px 18px;`,
+		`<ol class="steps" aria-label="接入步骤">`,
+		`<li class="on"><span class="n">1</span>选客户端与网关地址</li>`,
+		`<li><span class="n">2</span>生成配置片段</li>`,
+		`<li><span class="n">3</span>复制到本机配置</li>`,
+		`.steps li.on .n { background: var(--accent);`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+}
+
+// TestUsageCrossTabs UI-15 折中：用量 / 积分构成 / 余额趋势共用一条页签条，
+// 只做视图跳转（写 hash），三个视图与深链全部保留。
+func TestUsageCrossTabs(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, vid := range []string{"view-usage", "view-packages", "view-balhist"} {
+		a := strings.Index(html, `<section class="view" id="`+vid+`"`)
+		if a < 0 {
+			t.Fatalf("找不到 %s", vid)
+		}
+		seg := html[a : a+900]
+		if !strings.Contains(seg, `class="vtabs us-cross-tabs"`) {
+			t.Errorf("%s 缺少共用页签条", vid)
+		}
+		for _, v := range []string{"usage", "packages", "balhist"} {
+			if !strings.Contains(seg, `data-cross="`+v+`"`) {
+				t.Errorf("%s 页签条缺少 data-cross=%s", vid, v)
+			}
+		}
+	}
+	for _, want := range []string{
+		"function initCrossTabs() {",
+		"ev.target.closest('button[data-cross]')",
+		"go(v, { push: true });",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}
