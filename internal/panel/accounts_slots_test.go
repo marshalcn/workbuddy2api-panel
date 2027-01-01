@@ -262,3 +262,21 @@ func TestAccountsLayoutPolish(t *testing.T) {
 		}
 	}
 }
+
+// TestAccountsRowLevelDiff UI-11 第 6 条：账号表行数不变时只替换内容真变了的行
+// （oldRows/newRows 等长且都带 data-uid → 逐行 outerHTML 对比 + replaceWith），
+// 不再每 5s 整表重建；行数变了（筛选/增减账号）才回退整表替换。
+func TestAccountsRowLevelDiff(t *testing.T) {
+	_, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		"const accRowsHtml = filtered.map(s => {",
+		"const tmp = document.createElement('tbody');",
+		"or.replaceWith(nr);",
+		"oldRows.every(r => r.hasAttribute && r.hasAttribute('data-uid'))",
+		"lastHTML.set(tb, accJoined);",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}

@@ -1304,7 +1304,7 @@ function renderAccounts(list) {
       });
     }
   } catch (_) { /* DOM 桩环境忽略 */ }
-  setHTML(tb, filtered.map(s => {
+  const accRowsHtml = filtered.map(s => {
     const bl = (new Date(s.breaker_until || 0) - Date.now()) / 1000;
     const dg = (new Date(s.degrade_until || 0) - Date.now()) / 1000;
     const cool = Math.max(s.cool_remaining_sec || 0, bl > 0 ? bl : 0, dg > 0 ? dg : 0);
@@ -1459,7 +1459,30 @@ function renderAccounts(list) {
           '<button type="button" class="xs acts-more" data-more="' + u + '" aria-haspopup="menu" aria-expanded="false" aria-label="更多账号操作" title="更多操作">⋯</button>' +
           '</div><div class="acts-menu" role="menu" hidden>' + menuItems + '</div></td></tr>';
       })();
-  }).join(''));
+  });
+  // 行级 diff（UI-11 第 6 条）：行数不变且每行都带 data-uid 时，只替换内容真变了的行，
+  // 不整表重排——勾选框焦点、悬停与滚动位置都不会被每 5 秒一次的重建打断。
+  const accJoined = accRowsHtml.join('');
+  try {
+    if (tb && tb.nodeType === 1 && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const tmp = document.createElement('tbody');
+      tmp.innerHTML = accJoined;
+      const oldRows = [...tb.children];
+      const newRows = [...tmp.children];
+      if (oldRows.length === newRows.length && newRows.length &&
+          oldRows.every(r => r.hasAttribute && r.hasAttribute('data-uid'))) {
+        newRows.forEach((nr, i) => {
+          const or = oldRows[i];
+          if (or.outerHTML !== nr.outerHTML) or.replaceWith(nr);
+        });
+      } else {
+        tb.innerHTML = accJoined;
+      }
+      lastHTML.set(tb, accJoined);
+    } else {
+      setHTML(tb, accJoined);
+    }
+  } catch (_) { setHTML(tb, accJoined); }
   try {
     if (tb && typeof tb.querySelectorAll === 'function') {
       tb.querySelectorAll('tr[data-uid]').forEach(tr => {
