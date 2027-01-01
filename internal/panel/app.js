@@ -11371,6 +11371,35 @@ function syncTblWrapFit() {
   } catch (_) { /* DOM 桩环境忽略 */ }
 })();
 
+/* 表格行方向键（UI-18）：焦点在数据表行的按钮上时，↑/↓ 跳到相邻行的同类控件
+   （同 data-a 优先，其次该行第一个可聚焦控件）；输入框/下拉里不抢键。 */
+(function initTableRowKeys() {
+  try {
+    document.addEventListener('keydown', ev => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      const tag = String(t.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      const tr = t.closest('table tbody tr');
+      if (!tr) return;
+      const tbody = tr.parentNode;
+      if (!tbody) return;
+      const rows = [...tbody.children].filter(r => r.tagName === 'TR');
+      const i = rows.indexOf(tr);
+      const next = rows[i + (ev.key === 'ArrowDown' ? 1 : -1)];
+      if (!next) return;
+      const act = t.dataset && t.dataset.a;
+      let target = act ? next.querySelector('button[data-a="' + act + '"]') : null;
+      if (!target) target = next.querySelector('button, input, select, a[href]');
+      if (!target || !target.focus) return;
+      ev.preventDefault();
+      try { target.focus(); } catch (_) {}
+    });
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
+
 /* 任务中心分区页签（UI-14）：视频/3D · 实时 · 成长，一次只显示一个（data-tc-panel）；
    选中的分区记在本机偏好 tcTab，刷新/重开保持。 */
 (function initTcTabs() {

@@ -264,3 +264,20 @@ func TestTaskCenterTabs(t *testing.T) {
 		}
 	}
 }
+
+// TestTableRowArrowKeys UI-18 收尾：数据表行上的 ↑/↓ 在相邻行间移动焦点
+// （同 data-a 优先，其次该行第一个可聚焦控件；输入框/下拉里不抢键）。
+func TestTableRowArrowKeys(t *testing.T) {
+	_, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		"function initTableRowKeys() {",
+		"if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;",
+		"const tr = t.closest('table tbody tr');",
+		"next.querySelector('button[data-a=\"' + act + '\"]')",
+		"next.querySelector('button, input, select, a[href]')",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}
