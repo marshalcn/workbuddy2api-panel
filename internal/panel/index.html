@@ -78,6 +78,7 @@
   --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
   --z-savebar: 35; --z-topbar: 40; --z-scrim: 65; --z-drawer: 70;
+  --topbar-h: 54px; /* 顶栏实测高度：sticky 表头贴着它下面走（UI-16） */
   --z-overlay: 80; --z-tip: 85; --z-toast: 90;
   --dur-1: 120ms; --dur-2: 180ms; --dur-3: 240ms;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -88,6 +89,7 @@
   --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 [data-theme="light"] {
+  --topbar-h: 54px;
   --bg: #f1f5f9;
   --surface: #ffffff;
   --surface-2: #f8fafc;
@@ -601,7 +603,7 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .box > .stats .st, .box > .stats .stat { border-bottom: 0; }
 
 /* ── 面板块 ───────────────────────────────────────────────────────── */
-.box { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius); backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); box-shadow: var(--shadow-panel); margin-bottom: 18px; overflow: hidden; }
+.box { background: var(--glass-panel); border: 1px solid var(--glass-line); border-radius: var(--radius); backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-sat)); box-shadow: var(--shadow-panel); margin-bottom: 18px; overflow: hidden; overflow: clip; }
 .box > header { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; }
 .box > header h3 { font-size: 14px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .box > header h3 .hint { font-size: 11.5px; font-weight: 400; color: var(--ink-3); margin-left: 8px; }
@@ -619,6 +621,14 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 
 /* ── 账号表 ───────────────────────────────────────────────────────── */
 .tbl-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+/* 表头贴顶（UI-16）：overflow-x:auto 的包裹层会成为滚动祖先、把 sticky 表头困在里面。
+   JS 在「表格放得下」时加 .fit 放开 overflow（放不下保留横滚，sticky 退化为不贴）；
+   .box 已从 overflow:hidden 改为 clip（不建立滚动容器）。只作用于包裹层的直接子表，
+   嵌套小表（.pk-sub / .ml-acct）不贴。 */
+.tbl-wrap.fit, .dt-wrap.fit { overflow: visible; }
+.tbl-wrap.fit > table > thead th, .dt-wrap.fit > table > thead th {
+  position: sticky; top: var(--topbar-h, 54px); z-index: 2;
+  background: var(--surface-2); }
 .acc { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 640px; }
 .acc th {
   text-align: left; font-weight: 600; font-size: 11.5px; color: var(--ink-3);
@@ -968,6 +978,7 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
   .topbar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .dlg { padding-bottom: env(safe-area-inset-bottom); }
   .more > summary { min-height: 36px; }
+  :root { --topbar-h: 0px; }
   #view-accounts .sel-bar { bottom: 12px; border-radius: var(--r-lg); }
   input, select, textarea { font-size: 16px; }
   .veil.on { align-items: flex-end; padding: 0; }
@@ -1107,7 +1118,7 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
   .pk-mx th, .pk-mx td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft);
     text-align: center; white-space: nowrap; }
   .pk-mx thead th { color: var(--ink-3); font: 600 11px var(--mono); background: var(--surface-2); }
-  .pk-mx thead th { position: sticky; top: 0; z-index: 1; }
+  .pk-mx thead th { position: sticky; top: var(--topbar-h, 54px); z-index: 2; }
   .pk-mx thead th.mx-group { color: var(--ink-2); font: 600 11px var(--sans); letter-spacing: .02em;
     border-bottom-color: var(--line); }
   .pk-mx tbody tr[data-uid]:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
@@ -1223,7 +1234,7 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
   .acc.req th, .acc.req td { padding: 8px 11px; }
   .acc.req tbody tr { cursor: default; }
   .req-wrap { max-height: 520px; overflow: auto; }
-  .req-wrap thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; }
+  .req-wrap thead th { position: sticky; top: var(--topbar-h, 54px); background: var(--surface-2); z-index: 2; }
   .clip { display: block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clip.ip { max-width: 150px; font-family: var(--mono); font-size: 12.5px; }
   .clip.rid { max-width: 150px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
@@ -1277,6 +1288,11 @@ details.entry-key-hint[open] > summary { margin-bottom: 6px; }
 .events-filter-group { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); width: auto; margin: 0; }
 .events-filter-group label { font-weight: 500; font-size: 12px; color: var(--ink-3); margin: 0; white-space: nowrap; }
 /* 该规则的高度/圆角被 control_size_test 钉死（与 button.xs 同尺），改样式时保留声明 */
+.events-filter-bar .more-menu { min-width: 250px; }
+.ev-more .events-filter-group { width: 100%; justify-content: space-between; }
+.ev-more select { flex: 1 1 auto; min-width: 0; }
+.ev-more .trange { width: 100%; }
+.ev-more #btnEventClearFilters { width: 100%; justify-content: center; }
 .events-filter-group select { width: auto; min-width: 116px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12.5px; outline: none; }
 .event-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 /* 列宽（原为 15 个 <th style="min-width:…">，按表头列序） */
@@ -1872,7 +1888,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 /* 数据表基座：sticky 表头（只这一层模糊）、行高 40px、数字等宽右对齐。 */
 .dt-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
 .dt { width: 100%; border-collapse: collapse; font-size: 13px; }
-.dt th { position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600; font-size: 11.5px;
+.dt th { position: sticky; top: var(--topbar-h, 54px); z-index: 2; text-align: left; font-weight: 600; font-size: 11.5px;
   color: var(--ink-3); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
   background: var(--glass-panel); backdrop-filter: blur(var(--glass-blur-panel));
   -webkit-backdrop-filter: blur(var(--glass-blur-panel)); }
@@ -3539,7 +3555,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
           <div class="event-key-summary" id="eventKeySummary"></div>
 
-          <div class="events-filter-bar">
+          <div class="events-filter-bar toolbar">
             <input id="reqQ" class="xs ev-search" type="search" placeholder="搜索 IP / UA / 模型 / 账号 / 密钥 / 请求 ID" aria-label="搜索请求事件">
             <div class="events-filter-group">
               <label for="eventFilterKey">密钥</label>
@@ -3550,10 +3566,6 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <select id="eventFilterModel"><option value="">全部</option></select>
             </div>
             <div class="events-filter-group">
-              <label for="eventFilterAccount">来源</label>
-              <select id="eventFilterAccount"><option value="">全部</option></select>
-            </div>
-            <div class="events-filter-group">
               <label for="eventFilterStatus">状态</label>
               <select id="eventFilterStatus">
                 <option value="">全部</option>
@@ -3561,6 +3573,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                 <option value="429">429 限流</option>
                 <option value="error">错误</option>
               </select>
+            </div>
+            <span class="grow"></span>
+            <!-- 低频筛选项收进「更多筛选 ▾」（UI-12）：一行放得下主筛选项，窄屏不折成一坨 -->
+            <details class="more" id="eventMoreFilters">
+              <summary title="来源 / 推理 / 时间范围 / 展示条数">更多筛选</summary>
+              <div class="more-menu ev-more">
+            <div class="events-filter-group">
+              <label for="eventFilterAccount">来源</label>
+              <select id="eventFilterAccount"><option value="">全部</option></select>
             </div>
             <div class="events-filter-group">
               <label for="eventFilterEffort">推理</label>
@@ -3571,8 +3592,6 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               </select>
             </div>
             <span class="trange" id="reqRange"></span>
-            <button class="xs ghost" id="btnEventClearFilters" type="button">清除筛选</button>
-            <span class="grow"></span>
             <div class="events-filter-group">
               <label for="eventFilterLimit">展示</label>
               <select id="eventFilterLimit">
@@ -3585,6 +3604,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
                 <option value="1000">最近 1000 条</option>
               </select>
             </div>
+            <button class="xs ghost" id="btnEventClearFilters" type="button">清除筛选</button>
+              </div>
+            </details>
             <button class="xs primary" id="btnEventRefresh" type="button">刷新</button>
           </div>
 

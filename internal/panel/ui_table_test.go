@@ -150,3 +150,79 @@ func TestDrawerVariant(t *testing.T) {
 		}
 	}
 }
+
+// TestStickyTableHeader UI-16 的 sticky 表头方案：
+// .box 用 overflow:clip（不再是滚动容器）→ 表格放得下时 JS 给包裹层加 .fit 放开 overflow →
+// thead 才能贴到视口顶（偏移 --topbar-h）；放不下时仍保留横滚。
+func TestStickyTableHeader(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		"margin-bottom: 18px; overflow: hidden; overflow: clip; }",
+		".tbl-wrap.fit, .dt-wrap.fit { overflow: visible; }",
+		".tbl-wrap.fit > table > thead th, .dt-wrap.fit > table > thead th {",
+		"position: sticky; top: var(--topbar-h, 54px); z-index: 2;",
+		"--topbar-h: 54px;",
+		".dt th { position: sticky; top: var(--topbar-h, 54px); z-index: 2;",
+		":root { --topbar-h: 0px; }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	if n := strings.Count(html, "--topbar-h: 54px;"); n < 2 {
+		t.Errorf("--topbar-h 需在 :root 与浅色主题各定义一份，实际 %d 处", n)
+	}
+	// 旧的 top: 0 sticky 规则会贴到顶栏底下被挡住，必须全部跟随 --topbar-h
+	if regexp.MustCompile(`thead th \{[^}]*position: sticky; top: 0;`).MatchString(html) {
+		t.Error("还有 sticky 表头写死 top: 0（会被顶栏盖住）")
+	}
+	for _, want := range []string{
+		"function syncTblWrapFit() {",
+		"w.classList.toggle('fit', fit)",
+		"document.querySelectorAll('.tbl-wrap, .dt-wrap')",
+		"setInterval(syncTblWrapFit, 1500)",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}
+
+// TestEventFilterLayering UI-12 收尾：
+// 事件筛选栏第一行只放主筛选项（搜索/密钥/模型/状态 + 刷新），低频项
+// （来源/推理/时间范围/展示条数/清除）收进「更多筛选 ▾」；系统日志手滚暂停跟随。
+func TestEventFilterLayering(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	seg := html[strings.Index(html, `<div class="events-filter-bar toolbar">`):]
+	seg = seg[:strings.Index(seg, `<div class="event-tbl-wrap">`)]
+	for _, want := range []string{
+		`id="reqQ"`, `id="eventFilterKey"`, `id="eventFilterModel"`, `id="eventFilterStatus"`,
+		`<details class="more" id="eventMoreFilters">`, `<div class="more-menu ev-more">`,
+		`id="btnEventRefresh"`, `.events-filter-bar .more-menu { min-width: 250px; }`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	// 「更多筛选」里的项必须在 details 内、且刷新按钮在 details 外（保持为唯一 primary）
+	iMore := strings.Index(seg, `id="eventMoreFilters"`)
+	for _, id := range []string{"eventFilterAccount", "eventFilterEffort", "reqRange", "eventFilterLimit", "btnEventClearFilters"} {
+		k := strings.Index(seg, `id="`+id+`"`)
+		if k < iMore {
+			t.Errorf("%s 应放进「更多筛选」弹出层里", id)
+		}
+	}
+	if strings.Count(seg, `class="xs primary"`) != 1 {
+		t.Errorf("事件筛选栏应只有一个 primary 按钮（刷新），实际 %d 个", strings.Count(seg, `class="xs primary"`))
+	}
+	for _, want := range []string{
+		"let logScrolledUp = false;",
+		"function syncLogPinBtn() {",
+		"'开（已暂停）'",
+		"logBoxEl.addEventListener('scroll'",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}

@@ -3629,9 +3629,40 @@ $('btnLogExport').onclick = async () => {
   }
 };
 
+/* 自动滚动（UI-12）：开着且贴在底部时跟新行；用户手滚上去就暂停跟随并标出来，
+   点按钮（还是「开」态）直接跳回最新，点「开」才切「关」。 */
+let logScrolledUp = false;
+function syncLogPinBtn() {
+  const btn = $('btnLogPin');
+  if (!btn) return;
+  btn.textContent = '自动滚动：' + (!logPin ? '关' : (logScrolledUp ? '开（已暂停）' : '开'));
+  if (btn.setAttribute) btn.setAttribute('aria-pressed', logPin ? 'true' : 'false');
+}
+if ($('logBox')) {
+  const logBoxEl = $('logBox');
+  logBoxEl.addEventListener('scroll', () => {
+    const atEnd = logBoxEl.scrollTop + logBoxEl.clientHeight >= logBoxEl.scrollHeight - 24;
+    if (logScrolledUp === !atEnd) return;
+    logScrolledUp = !atEnd;
+    syncLogPinBtn();
+  });
+}
 $('btnLogPin').onclick = () => {
+  if (logPin && logScrolledUp) {
+    // 处于「开（已暂停）」：点一下回到最新并继续跟随，而不是关掉自动滚动
+    logScrolledUp = false;
+    const box = $('logBox');
+    if (box) box.scrollTop = box.scrollHeight;
+    syncLogPinBtn();
+    return;
+  }
   logPin = !logPin;
-  $('btnLogPin').textContent = '自动滚动：' + (logPin ? '开' : '关');
+  if (logPin) {
+    logScrolledUp = false;
+    const box = $('logBox');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+  syncLogPinBtn();
 };
 
 /* 错误汇总：窗口切换 / 筛选 / 展开 / 确认（确认状态存服务端，见 errorack.go）。 */
@@ -11270,6 +11301,31 @@ if ($('btnAcGen')) $('btnAcGen').onclick = () => genAgentConfig();
 if ($('acClient')) $('acClient').onchange = () => genAgentConfig();
 pkBindRealm();
 pkBindExpiry();
+
+/* 表头贴顶（UI-16）：表格放得下时给 .tbl-wrap/.dt-wrap 加 .fit 放开 overflow，
+   让 thead sticky 贴到视口顶；放不下时保留横滚（sticky 退化为不贴）。
+   overflow 切换不改变布局宽度，所以 scrollWidth<=clientWidth 的判定是稳定的。 */
+function syncTblWrapFit() {
+  try {
+    document.querySelectorAll('.tbl-wrap, .dt-wrap').forEach(w => {
+      const fit = w.scrollWidth <= w.clientWidth + 1;
+      if (w.classList) w.classList.toggle('fit', fit);
+    });
+  } catch (_) { /* DOM 桩环境忽略 */ }
+}
+(function initTblWrapFit() {
+  try {
+    syncTblWrapFit();
+    if (typeof addEventListener === 'function') {
+      addEventListener('resize', () => {
+        clearTimeout(syncTblWrapFit._t);
+        syncTblWrapFit._t = setTimeout(syncTblWrapFit, 180);
+      });
+    }
+    // 表格是异步重画的：低频补扫（很便宜，只是读一下 scrollWidth）
+    setInterval(syncTblWrapFit, 1500);
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
 
 /* ── 配置页：未保存指示 + 页内锚点目录（UI-13）─────────────────────────
  * 不做初始快照比对：改过哪个字段就记哪个（Set<name>），loadConfig 回填后调
