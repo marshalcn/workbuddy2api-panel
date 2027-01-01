@@ -5585,6 +5585,9 @@ function renderUsage(d) {
   // 失败/延迟只在有值时上语义色——全绿全黄的仪表盘等于没有重点。
   const chTok = Number(t.cache_hit_tokens || 0), cmTok = Number(t.cache_miss_tokens || 0);
   const creditSamples = Number(t.credit_samples || 0);
+  // 数字跳变高亮（UI-19）：重画前记下 .kpi .v 的旧文本，重画后比对
+  const usPrevKpi = (typeof $('usStats').querySelectorAll === 'function')
+    ? [...$('usStats').querySelectorAll('.kpi .v')].map(n => (n.textContent || '').trim()) : [];
   $('usStats').innerHTML =
     usKpi(fmtTok(reqs), '请求数', 'c-accent',
       errs ? '其中失败 ' + errs + ' 次' : '全部成功') +
@@ -5606,6 +5609,20 @@ function renderUsage(d) {
       okRate == null ? '—' : (errs ? '成功率 ' + okRate.toFixed(1) + '%' : '成功率 100%')) +
     usKpi(fmtMs(t.avg_latency_ms), '平均延迟', 'c-soft',
       t.avg_tokens_per_second ? '吐字 ' + fmtRate(t.avg_tokens_per_second) : '无速率样本');
+  try {
+    if (usPrevKpi.length && typeof $('usStats').querySelectorAll === 'function') {
+      [...$('usStats').querySelectorAll('.kpi .v')].forEach((n, i) => {
+        const old = usPrevKpi[i];
+        if (!old) return;
+        const nv = (n.textContent || '').trim();
+        if (!nv || nv === old) return;
+        const a = parseFloat(old.replace(/[^0-9.\-]/g, ''));
+        const b = parseFloat(nv.replace(/[^0-9.\-]/g, ''));
+        if (!isFinite(a) || !isFinite(b) || a === b) return;
+        n.classList.add(b > a ? 'flash-up' : 'flash-down');
+      });
+    }
+  } catch (_) { /* DOM 桩环境忽略 */ }
 
   // 卡片、明细表与时序图全部按所选窗口统计（切窗口数字随之变化）；
   // 「全部历史」含 90 天前折叠出的日桶。这里标注当前口径与数据起点。

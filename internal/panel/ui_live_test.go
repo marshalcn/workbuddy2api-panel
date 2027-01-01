@@ -65,6 +65,8 @@ func TestLiveFeedbackSkeletonAndFailure(t *testing.T) {
 		"if (ovFailStreak === 3) {",
 		"toast('与面板的连接中断，正在重试…', 'err');",
 		"const ns = $('navState');",
+		"const usPrevKpi = (typeof $('usStats').querySelectorAll === 'function')",
+		"$('usStats').querySelectorAll('.kpi .v')",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js 缺少 %q", want)
