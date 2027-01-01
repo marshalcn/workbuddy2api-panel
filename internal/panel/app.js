@@ -3796,6 +3796,8 @@ async function loadConfig() {
     refreshEffortDowngradeNote(); // 回填后按当前值算一次降级提示
     if (typeof applyCfgRealmFilter === 'function') applyCfgRealmFilter();
     if (typeof applyCfgGroupFilter === 'function') applyCfgGroupFilter();
+    if (typeof cfgMarkClean === 'function') cfgMarkClean(); // 回填后没有未保存改动（UI-13）
+    if (typeof cfgRebuildToc === 'function') cfgRebuildToc();
     loadCacheStats(); // 配置页顺带刷新模型缓存时间统计（失败不影响配置回填）
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
 }
@@ -4006,6 +4008,13 @@ if ($('btnCacheStatsRefresh')) $('btnCacheStatsRefresh').onclick = loadCacheStat
 // 已有的 accRealmTabs 同构。
 let cfgRealmFilter = 'all';
 let cfgGroup = 'entry';
+/* 分组页签落本机（UI-13）：首访仍是「入口与访问」，选过一次后刷新/重开回到那一组。 */
+try {
+  const savedCfgGroup = (typeof prefGet === 'function') ? prefGet('cfgGroup') : '';
+  if (savedCfgGroup && ['entry', 'pool', 'model', 'upstream', 'maintenance', 'security'].indexOf(savedCfgGroup) >= 0) {
+    cfgGroup = savedCfgGroup;
+  }
+} catch (_) { /* DOM 桩环境忽略 */ }
 function updateCfgSharedHint() {
   const hint = $('cfgSharedHint');
   if (!hint) return;
@@ -4070,6 +4079,7 @@ if ($('cfgGroupTabs')) {
     const btn = ev.target.closest('button[data-cfg-group]');
     if (!btn) return;
     cfgGroup = btn.dataset.cfgGroup;
+    if (typeof prefSet === 'function') prefSet('cfgGroup', cfgGroup);
     applyCfgGroupFilter();
   });
   applyCfgGroupFilter();
@@ -11239,6 +11249,134 @@ if ($('btnAcGen')) $('btnAcGen').onclick = () => genAgentConfig();
 if ($('acClient')) $('acClient').onchange = () => genAgentConfig();
 pkBindRealm();
 pkBindExpiry();
+
+/* ── 配置页：未保存指示 + 页内锚点目录（UI-13）─────────────────────────
+ * 不做初始快照比对：改过哪个字段就记哪个（Set<name>），loadConfig 回填后调
+ * cfgMarkClean() 清空；保存成功 / 「放弃修改」都会 loadConfig() → 自动清空。 */
+const cfgDirtyFields = new Set();
+function cfgDirtyCount() { return cfgDirtyFields.size; }
+function renderCfgDirty() {
+  const n = cfgDirtyFields.size;
+  const badge = $('cfgDirtyNote');
+  if (badge) {
+    badge.hidden = !n;
+    badge.textContent = n ? ('有 ' + n + ' 项未保存') : '';
+  }
+  const btn = $('btnCfgSave');
+  if (btn && btn.classList) btn.classList.toggle('is-clean', !n);
+  const reload = $('btnCfgReload');
+  if (reload) reload.title = n ? '放弃修改：重新读取服务端已保存的配置' : '重新读取配置';
+}
+function cfgMarkClean() {
+  cfgDirtyFields.clear();
+  renderCfgDirty();
+}
+function cfgMarkDirty(name) {
+  if (!name) return;
+  cfgDirtyFields.add(String(name));
+  renderCfgDirty();
+}
+(function initCfgDirty() {
+  try {
+    const form = $('cfgForm');
+    if (form && form.addEventListener) {
+      const onEdit = ev => {
+        const t = ev.target;
+        if (!t || !t.name) return;
+        if (t.disabled || t.readOnly || t.type === 'hidden') return;
+        cfgMarkDirty(t.name);
+      };
+      form.addEventListener('input', onEdit);
+      form.addEventListener('change', onEdit);
+    }
+    renderCfgDirty();
+    if (typeof addEventListener === 'function') {
+      // 未保存时离开/关闭页面先确认（浏览器只在有用户交互后弹这个原生框）
+      addEventListener('beforeunload', ev => {
+        if (!cfgDirtyFields.size) return;
+        ev.preventDefault();
+        ev.returnValue = '';
+        return '';
+      });
+    }
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
+
+/* 页内锚点目录：按当前可见的 data-cfg-panel 收集 .box 标题，点 chips 平滑滚动；
+   滚动高亮用 IntersectionObserver（无该 API 时退化为只高亮点击项）。 */
+let cfgTocObs = null;
+function cfgTocSections() {
+  const view = $('view-config');
+  if (!view || !view.querySelectorAll) return [];
+  const out = [];
+  let n = 0;
+  view.querySelectorAll('[data-cfg-panel]').forEach(panel => {
+    if (panel.hidden) return;
+    panel.querySelectorAll('.box').forEach(box => {
+      if (box.hidden) return;
+      const hd = box.querySelector('summary h3, header h3');
+      if (!hd) return;
+      const txt = String(hd.textContent || '').replace(/\s+/g, ' ').trim();
+      // 标题里常带 .hint 说明，目录只取主标题（第一段）
+      const hint = hd.querySelector('.hint');
+      const main = hint ? txt.replace(String(hint.textContent || '').trim(), '').trim() : txt;
+      if (!main) return;
+      if (!box.id) box.id = 'cfg-sec-' + (++n);
+      out.push({ id: box.id, label: main.length > 18 ? main.slice(0, 17) + '…' : main, box });
+    });
+  });
+  return out;
+}
+function cfgRebuildToc() {
+  const toc = $('cfgToc');
+  if (!toc) return;
+  const secs = cfgTocSections();
+  if (secs.length < 2) { toc.hidden = true; toc.innerHTML = ''; return; }
+  toc.hidden = false;
+  toc.innerHTML = secs.map((s, i) =>
+    '<button type="button" data-cfg-toc="' + esc(s.id) + '"' + (i === 0 ? ' class="on"' : '') + '>' +
+    esc(s.label) + '</button>').join('');
+  if (cfgTocObs && cfgTocObs.disconnect) { try { cfgTocObs.disconnect(); } catch (_) {} }
+  cfgTocObs = null;
+  if (typeof IntersectionObserver === 'function') {
+    try {
+      cfgTocObs = new IntersectionObserver(entries => {
+        entries.forEach(en => {
+          if (!en.isIntersecting) return;
+          const id = en.target.id;
+          toc.querySelectorAll('button[data-cfg-toc]').forEach(b => {
+            b.classList.toggle('on', b.dataset.cfgToc === id);
+          });
+        });
+      }, { rootMargin: '-72px 0px -68% 0px', threshold: 0 });
+      secs.forEach(s => cfgTocObs.observe(s.box));
+    } catch (_) { cfgTocObs = null; }
+  }
+}
+(function initCfgToc() {
+  try {
+    const toc = $('cfgToc');
+    if (!toc) return;
+    toc.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-cfg-toc]');
+      if (!b) return;
+      const box = document.getElementById(b.dataset.cfgToc);
+      if (!box) return;
+      toc.querySelectorAll('button[data-cfg-toc]').forEach(x => x.classList.toggle('on', x === b));
+      if (box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    // 组分页签/分域页签切换、回到配置页时重建目录（原处理器先跑，延后一拍再重建）
+    ['cfgGroupTabs', 'cfgRealmTabs'].forEach(id => {
+      const host = $(id);
+      if (host && host.addEventListener) host.addEventListener('click', () => setTimeout(cfgRebuildToc, 0));
+    });
+    document.addEventListener('click', ev => {
+      const a = ev.target && ev.target.closest ? ev.target.closest('a[data-view="config"]') : null;
+      if (a) setTimeout(cfgRebuildToc, 60);
+    });
+    cfgRebuildToc();
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
 
 /* 「更多 ▾」折叠菜单（details.more，UI-11）：点菜单项 / 点外面 / Esc 都收起。 */
 (function initMoreMenus() {

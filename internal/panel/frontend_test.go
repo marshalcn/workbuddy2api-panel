@@ -3255,6 +3255,7 @@ func TestAppJSAllCalledFunctionsDefined(t *testing.T) {
 		"encodeURIComponent": true, "decodeURIComponent": true, "setTimeout": true,
 		"clearTimeout": true, "setInterval": true, "clearInterval": true,
 		"fetch": true, "requestAnimationFrame": true, "getComputedStyle": true,
+		"IntersectionObserver": true, // 标准 Web API：配置页锚点目录滚动高亮（UI-13，已做 typeof 守卫）
 		"alert": true, "confirm": true, "prompt": true, "structuredClone": true,
 		// 标准 Web API / 常见回调参数（不是本文件定义的函数）
 		"FormData": true, "TextEncoder": true, "TextDecoder": true, "Blob": true,
