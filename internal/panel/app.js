@@ -1011,7 +1011,7 @@ $('btnLogout').onclick = async () => {
 };
 
 /* ── 路由 ─────────────────────────────────────────────────────────── */
-const TITLES = { accounts: '账号池', proxies: '代理池', usage: '用量', packages: '积分构成', balhist: '余额趋势', quotascan: '额度扫描', taskscenter: '任务中心', models: '模型与档位', agents: '客户端接入', config: '配置', events: '运行日志', logs: '运行日志', modelrules: '模型规则', modellimits: '模型限流映射' };
+const TITLES = { accounts: '账号池', proxies: '代理池', usage: '用量', quotascan: '额度扫描', taskscenter: '任务中心', models: '模型与档位', agents: '客户端接入', config: '配置', events: '运行日志', logs: '运行日志', modelrules: '模型规则', modellimits: '模型限流映射' };
 /* 路由（UI-09）：hash 形如 #logs 或 #logs?tab=errors；导航点击 pushState（浏览器后退可回），
    首屏与 popstate 解析 hash 进入。history 方法都带能力探测（测试桩只有 replaceState）。 */
 let lastAppliedHash = '';
@@ -1043,19 +1043,29 @@ function parseHashRoute(raw) {
 }
 function applyRoute(raw, opts) {
   const hash = String(raw || '');
-  lastAppliedHash = hash;
   const r = parseHashRoute(hash);
   let v = r.name;
   if (v === 'events') { v = 'logs'; r.params.tab = r.params.tab || 'events'; }
+  // 旧深链：积分构成 / 余额趋势 已并入用量页的子页签（UI-15）
+  if (v === 'packages' || v === 'balhist') { r.params.tab = v; v = 'usage'; }
   if (!(v in TITLES)) v = 'accounts';
+  // 归一化后的 hash 记下来：旧 #packages 直接改写成 #usage?tab=packages，避免后退/刷新又绕回别名
+  const normTab = r.params.tab;
+  lastAppliedHash = '#' + v + (v === 'logs' && normTab && normTab !== 'events' ? '?tab=' + normTab : '')
+    + (v === 'usage' && normTab && normTab !== 'usage' ? '?tab=' + normTab : '');
   if (v === 'logs' && r.params.tab && typeof setLogTab === 'function') setLogTab(r.params.tab, false);
-  go(v, opts || {});
+  const goOpts = Object.assign({}, opts || {});
+  if (v === 'usage' && r.params.tab) goOpts.tab = r.params.tab;
+  go(v, goOpts);
 }
 function go(v) {
   const opts = arguments[1] || {};
+  // 旧的视图名调用（go('packages') / go('balhist')）兼容成用量页的子页签
+  if (v === 'packages' || v === 'balhist') { opts.tab = v; v = 'usage'; }
   if (opts.push) {
-    lastAppliedHash = '#' + v;
-    historyPush((location.search || '') + '#' + v);
+    const h = '#' + v + (v === 'usage' && opts.tab && opts.tab !== 'usage' ? '?tab=' + opts.tab : '');
+    lastAppliedHash = h;
+    historyPush((location.search || '') + h);
   }
   if (typeof entrySyncRealmFilterState === 'function') entrySyncRealmFilterState();
   if (v === 'events') {
@@ -1079,9 +1089,13 @@ function go(v) {
   // 注意**不要**在每次切视图时 resetLogWindow()——那会把增量游标清掉，下一轮
   // 又变成全量拉，白白丢掉增量带来的收益。
   if (v === 'logs') { if (logTab === 'sys' && !logRows.length) resetLogWindow(); loadLogs(); }
-  if (v === 'usage') loadUsage();
-  if (v === 'packages') loadPackages();
-  if (v === 'balhist') loadBalance();
+  if (v === 'usage') {
+    // 用量页三个子页签（UI-15）：导航点「用量」回默认明细；带 tab 的深链/别名进对应子页签
+    if (typeof setUsageTab === 'function') setUsageTab(opts.tab || 'usage', false);
+    loadUsage();
+    if (typeof usTab !== 'undefined' && usTab === 'packages') loadPackages();
+    if (typeof usTab !== 'undefined' && usTab === 'balhist') loadBalance();
+  }
   if (v === 'quotascan') loadQuotaScan();
   if (v === 'agents') loadAgentConfig();
   if (v === 'taskscenter') {
@@ -1105,6 +1119,36 @@ try {
   addEventListener('popstate', onRouteHistoryChange);
   addEventListener('hashchange', onRouteHistoryChange);
 } catch (e) { /* 无事件环境忽略 */ }
+/* 用量页三个子页签（UI-15）：usage / packages / balhist 共用一个视图一张页签条，
+   切换只改面板显隐 + 写 hash（#usage?tab=...，默认页签不带参数），数据各按需加载。 */
+let usTab = 'usage';
+function setUsageTab(tab, push) {
+  usTab = tab === 'packages' || tab === 'balhist' ? tab : 'usage';
+  document.querySelectorAll('#view-usage .us-tab-panel').forEach(p => {
+    p.hidden = p.dataset.usTabPanel !== usTab;
+  });
+  document.querySelectorAll('#usCrossTabs button[data-us-tab]').forEach(b => {
+    const on = b.dataset.usTab === usTab;
+    if (b.classList) b.classList.toggle('on', on);
+    if (b.setAttribute) b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (push) {
+    const h = '#usage' + (usTab === 'usage' ? '' : '?tab=' + usTab);
+    lastAppliedHash = h;
+    historyReplace((location.search || '') + h);
+  }
+}
+if ($('usCrossTabs')) $('usCrossTabs').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-us-tab]');
+  if (!b) return;
+  const tab = b.dataset.usTab;
+  if (tab === usTab) return;
+  setUsageTab(tab, true);
+  if (tab === 'packages') loadPackages();
+  else if (tab === 'balhist') loadBalance();
+  else loadUsage();
+});
+
 /* 首次进入延到本轮脚本求值之后再 go()。
    原因：go() 会同步触发视图的数据加载（loadUsage/loadLogs/loadPackages…），而这些
    函数读到的模块级 let/const（usageRateWarmAt、PK_* 等）在文件后半段才初始化——
@@ -11440,19 +11484,6 @@ function syncTblWrapFit() {
   } catch (_) { /* DOM 桩环境忽略 */ }
 })();
 
-/* 用量 / 积分构成 / 余额趋势的共用页签条（UI-15 折中）：只做视图跳转（写 hash），
-   三个视图与各自的深链（#usage / #packages / #balhist）全部保留。 */
-(function initCrossTabs() {
-  try {
-    document.addEventListener('click', ev => {
-      const b = ev.target && ev.target.closest ? ev.target.closest('button[data-cross]') : null;
-      if (!b) return;
-      const v = b.dataset.cross;
-      if (!v || v === view) return;
-      go(v, { push: true });
-    });
-  } catch (_) { /* DOM 桩环境忽略 */ }
-})();
 
 /* 任务中心分区页签（UI-14）：视频/3D · 实时 · 成长，一次只显示一个（data-tc-panel）；
    选中的分区记在本机偏好 tcTab，刷新/重开保持。 */

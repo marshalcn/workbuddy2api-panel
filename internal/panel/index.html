@@ -1878,7 +1878,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .cmd-ft { padding: 8px 14px; }
 /* 任务中心分区页签（UI-14）：与其它 vtabs 同形，一次只显示一个分区 */
 .tc-tabs { margin-bottom: 14px; }
-/* 用量/积分构成/余额趋势三个视图的共用页签条（UI-15 折中：视图与深链都保留） */
+/* 用量/积分构成/余额趋势合并成一个视图后的子页签条（UI-15） */
+.us-tab-panel[hidden] { display: none; }
 .us-cross-tabs { margin-bottom: 14px; }
 /* 模型页「最大输出」说明折叠（UI-14） */
 .md-cap-adv { padding: 10px 18px; border-top: 1px solid var(--line-soft); }
@@ -2002,12 +2003,6 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
       <li><a href="#usage" data-view="usage" data-navsec="res" title="用量">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 13.5h12"/><path d="M4.5 13.5V8.2M8 13.5V3.5M11.5 13.5v-3"/></svg>
         用量</a></li>
-      <li><a href="#packages" data-view="packages" data-navsec="res" title="积分构成">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.2 5.4 8 2.5l5.8 2.9v5.2L8 13.5l-5.8-2.9z"/><path d="M2.2 5.4 8 8.3l5.8-2.9M8 8.3v5.2"/></svg>
-        积分构成</a></li>
-      <li><a href="#balhist" data-view="balhist" data-navsec="res" title="余额趋势">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 11.5 6 8l3 2.2 4.5-5.7"/><path d="M2.5 13.5h11"/></svg>
-        余额趋势</a></li>
       <li><a href="#taskscenter" data-view="taskscenter" data-navsec="res" title="任务中心">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 8.2 7.2 9.9l3.3-3.6"/></svg>
         任务中心</a></li>
@@ -2512,101 +2507,16 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
       </div>
     </section>
 
-<section class="view" id="view-balhist" hidden>
-      <span class="vtabs us-cross-tabs" role="tablist" aria-label="用量与积分视图">
-        <button type="button" data-cross="usage" role="tab" aria-selected="false">用量明细</button>
-        <button type="button" data-cross="packages" role="tab" aria-selected="false">积分构成</button>
-        <button type="button" data-cross="balhist" class="on" role="tab" aria-selected="true">余额趋势</button>
-      </span>
-      <div class="box">
-        <header>
-          <h3>余额趋势</h3>
-          <span class="grow"></span>
-          <span class="seg" id="bhRealmSeg"></span>
-          <span class="note" id="bhNote">—</span>
-          <select id="bhWindow" class="xs">
-            <option value="1">近 24 小时</option>
-            <option value="7">近 7 天</option>
-            <option value="30" selected>近 30 天</option>
-          </select>
-          <button class="xs" id="btnBalHist">刷新</button>
-        </header>
-        <div class="stats auto" id="bhStats"></div>
-        <div class="pad">
-          <div class="uschart">
-            <div class="uschart-hd">
-              <span class="lb">积分水位（每 30 分钟一点）</span>
-              <span class="grow"></span>
-              <span class="legend" id="bhLegend"></span>
-            </div>
-            <div id="bhChart" class="uschart-body"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="box">
-        <header><h3>每日变化</h3><span class="grow"></span>
-          <span class="note" id="bhDailyNote">每账号每天一根：绿=当日净增，红=当日净减；浅色/斜纹 = 该日采样不完整</span>
-        </header>
-        <div class="pad">
-          <div id="bhDaily" class="uschart-body"></div>
-          <div class="bh-daylegend" id="bhDailyLegend"></div>
-        </div>
-      </div>
-
-      <div class="box">
-        <header><h3>按账号</h3><span class="grow"></span>
-          <span class="note">净变化 = 窗口末值 − 窗口首值</span></header>
-        <div class="tbl-wrap">
-          <table class="acc">
-            <thead><tr>
-              <th class="mark" aria-hidden="true"></th><th>账号</th>
-              <th class="num">当前</th><th class="num">最低</th><th class="num">最高</th>
-              <th class="num">净变化</th><th class="num">今日</th><th class="num">昨日</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的消耗（相邻采样下降量之和）；采样间隔远粗于真实事件密度，同一窗口内的消耗与到账会被合并为净差，故为下界估计，实际可能更高。本月值受窗口限制，若窗口未覆盖整月会以淡化+提示标注。">消耗*</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的到账（相邻采样上升量之和），口径与「消耗*」相同。">到账*</th><th class="num">采样点</th>
-            </tr></thead>
-            <tbody id="bhAccBody"></tbody>
-            <tfoot id="bhAccFoot"></tfoot>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- 积分构成 -->
-    <section class="view" id="view-packages" hidden>
-      <span class="vtabs us-cross-tabs" role="tablist" aria-label="用量与积分视图">
-        <button type="button" data-cross="usage" role="tab" aria-selected="false">用量明细</button>
-        <button type="button" data-cross="packages" class="on" role="tab" aria-selected="true">积分构成</button>
-        <button type="button" data-cross="balhist" role="tab" aria-selected="false">余额趋势</button>
-      </span>
-      <div class="box">
-        <header>
-          <h3>积分到期分布</h3>
-          <span class="grow"></span>
-          <span class="note">账号 × 剩余天数矩阵，颜色区分账号</span>
-          <span class="seg" id="pkExpiryRealm" role="group" aria-label="账号域筛选"></span>
-        </header>
-        <div class="pad"><div id="pkExpiry"></div></div>
-      </div>
-
-      <div class="box">
-        <header>
-          <h3>账号对比</h3>
-          <span class="grow"></span>
-          <span class="note" id="pkNote">—</span>
-          <button class="xs" id="btnPk">刷新</button>
-        </header>
-        <div class="pad"><div class="pk-grid" id="pkSummary"></div></div>
-      </div>
-      <div id="pkDetail"></div>
-    </section>
-
-    <!-- 用量 -->
     <section class="view" id="view-usage" hidden>
-      <span class="vtabs us-cross-tabs" role="tablist" aria-label="用量与积分视图">
-        <button type="button" data-cross="usage" class="on" role="tab" aria-selected="true">用量明细</button>
-        <button type="button" data-cross="packages" role="tab" aria-selected="false">积分构成</button>
-        <button type="button" data-cross="balhist" role="tab" aria-selected="false">余额趋势</button>
+      <!-- 用量 / 积分构成 / 余额趋势（UI-15 合并）：一个视图三个子页签，共用一条页签条；
+           旧深链 #packages / #balhist 由路由映射成 #usage?tab=... -->
+      <span class="vtabs us-cross-tabs" id="usCrossTabs" role="tablist" aria-label="用量与积分视图">
+        <button type="button" data-us-tab="usage" class="on" role="tab" aria-selected="true">用量明细</button>
+        <button type="button" data-us-tab="packages" role="tab" aria-selected="false">积分构成</button>
+        <button type="button" data-us-tab="balhist" role="tab" aria-selected="false">余额趋势</button>
       </span>
+      <div class="us-tab-panel" data-us-tab-panel="usage">
+
       <div class="box">
         <header>
           <h3>用量总览</h3>
@@ -2710,11 +2620,86 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
           </table>
         </div>
       </div>
+          </div>
+      <div class="us-tab-panel" data-us-tab-panel="packages" hidden>
+
+      <div class="box">
+        <header>
+          <h3>积分到期分布</h3>
+          <span class="grow"></span>
+          <span class="note">账号 × 剩余天数矩阵，颜色区分账号</span>
+          <span class="seg" id="pkExpiryRealm" role="group" aria-label="账号域筛选"></span>
+        </header>
+        <div class="pad"><div id="pkExpiry"></div></div>
+      </div>
+
+      <div class="box">
+        <header>
+          <h3>账号对比</h3>
+          <span class="grow"></span>
+          <span class="note" id="pkNote">—</span>
+          <button class="xs" id="btnPk">刷新</button>
+        </header>
+        <div class="pad"><div class="pk-grid" id="pkSummary"></div></div>
+      </div>
+      <div id="pkDetail"></div>
+          </div>
+      <div class="us-tab-panel" data-us-tab-panel="balhist" hidden>
+
+      <div class="box">
+        <header>
+          <h3>余额趋势</h3>
+          <span class="grow"></span>
+          <span class="seg" id="bhRealmSeg"></span>
+          <span class="note" id="bhNote">—</span>
+          <select id="bhWindow" class="xs">
+            <option value="1">近 24 小时</option>
+            <option value="7">近 7 天</option>
+            <option value="30" selected>近 30 天</option>
+          </select>
+          <button class="xs" id="btnBalHist">刷新</button>
+        </header>
+        <div class="stats auto" id="bhStats"></div>
+        <div class="pad">
+          <div class="uschart">
+            <div class="uschart-hd">
+              <span class="lb">积分水位（每 30 分钟一点）</span>
+              <span class="grow"></span>
+              <span class="legend" id="bhLegend"></span>
+            </div>
+            <div id="bhChart" class="uschart-body"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="box">
+        <header><h3>每日变化</h3><span class="grow"></span>
+          <span class="note" id="bhDailyNote">每账号每天一根：绿=当日净增，红=当日净减；浅色/斜纹 = 该日采样不完整</span>
+        </header>
+        <div class="pad">
+          <div id="bhDaily" class="uschart-body"></div>
+          <div class="bh-daylegend" id="bhDailyLegend"></div>
+        </div>
+      </div>
+
+      <div class="box">
+        <header><h3>按账号</h3><span class="grow"></span>
+          <span class="note">净变化 = 窗口末值 − 窗口首值</span></header>
+        <div class="tbl-wrap">
+          <table class="acc">
+            <thead><tr>
+              <th class="mark" aria-hidden="true"></th><th>账号</th>
+              <th class="num">当前</th><th class="num">最低</th><th class="num">最高</th>
+              <th class="num">净变化</th><th class="num">今日</th><th class="num">昨日</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的消耗（相邻采样下降量之和）；采样间隔远粗于真实事件密度，同一窗口内的消耗与到账会被合并为净差，故为下界估计，实际可能更高。本月值受窗口限制，若窗口未覆盖整月会以淡化+提示标注。">消耗*</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的到账（相邻采样上升量之和），口径与「消耗*」相同。">到账*</th><th class="num">采样点</th>
+            </tr></thead>
+            <tbody id="bhAccBody"></tbody>
+            <tfoot id="bhAccFoot"></tfoot>
+          </table>
+        </div>
+      </div>
+          </div>
     </section>
 
-    <!-- 配置 -->
-    <!-- >>> modelrules-view -->
-    <!-- 模型规则：左栏规则（一批模型的黑/白名单），右栏账号（给账号挂规则） -->
     <section class="view" id="view-modelrules" hidden>
       <div class="mrx">
         <div class="box mrx-pane">

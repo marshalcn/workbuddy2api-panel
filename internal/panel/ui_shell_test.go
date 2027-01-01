@@ -79,7 +79,9 @@ func TestRouteHistoryAndHashTab(t *testing.T) {
 		"addEventListener('popstate'",
 		"addEventListener('hashchange'",
 		"go(a.dataset.view, { push: true })",
-		"historyPush((location.search || '') + '#' + v)",
+		// UI-15 合并用量/积分构成/余额趋势后，push 的 hash 由归一化的 h 拼出（可带 ?tab=）
+		"const h = '#' + v + (v === 'usage' && opts.tab && opts.tab !== 'usage' ? '?tab=' + opts.tab : '');",
+		"historyPush((location.search || '') + h)",
 		"'#logs' + (b.dataset.ltab === 'events' ? '' : '?tab=' + b.dataset.ltab)",
 		"applyRoute(location.hash || '#accounts', {})",
 	} {

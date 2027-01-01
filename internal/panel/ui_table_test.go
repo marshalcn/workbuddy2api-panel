@@ -356,32 +356,63 @@ func TestSecondaryPagePolish(t *testing.T) {
 	}
 }
 
-// TestUsageCrossTabs UI-15 折中：用量 / 积分构成 / 余额趋势共用一条页签条，
-// 只做视图跳转（写 hash），三个视图与深链全部保留。
-func TestUsageCrossTabs(t *testing.T) {
+// TestUsageTabsMerged UI-15 合并：用量 / 积分构成 / 余额趋势合成一个视图，
+// 顶部一条页签条（data-us-tab）控制三个子面板；旧视图 section 与导航项已删，
+// 旧深链 #packages / #balhist 由路由映射成 #usage?tab=...。
+func TestUsageTabsMerged(t *testing.T) {
 	html, js := readPanelHTMLAndJS(t)
-	for _, vid := range []string{"view-usage", "view-packages", "view-balhist"} {
-		a := strings.Index(html, `<section class="view" id="`+vid+`"`)
-		if a < 0 {
-			t.Fatalf("找不到 %s", vid)
+	if strings.Contains(html, `id="view-packages"`) || strings.Contains(html, `id="view-balhist"`) {
+		t.Error("独立的 #view-packages / #view-balhist 视图应已并入 #view-usage")
+	}
+	if strings.Contains(html, `data-view="packages"`) || strings.Contains(html, `data-view="balhist"`) {
+		t.Error("导航里不应再有 packages / balhist 两项")
+	}
+	a := strings.Index(html, `<section class="view" id="view-usage"`)
+	if a < 0 {
+		t.Fatal("找不到 view-usage")
+	}
+	seg := html[a : a+1200]
+	if !strings.Contains(seg, `id="usCrossTabs"`) {
+		t.Error("view-usage 缺少子页签条 #usCrossTabs")
+	}
+	for _, v := range []string{"usage", "packages", "balhist"} {
+		if !strings.Contains(seg, `data-us-tab="`+v+`"`) {
+			t.Errorf("页签条缺少 data-us-tab=%s", v)
 		}
-		seg := html[a : a+900]
-		if !strings.Contains(seg, `class="vtabs us-cross-tabs"`) {
-			t.Errorf("%s 缺少共用页签条", vid)
+		if !strings.Contains(html, `data-us-tab-panel="`+v+`"`) {
+			t.Errorf("缺少子面板 data-us-tab-panel=%s", v)
 		}
-		for _, v := range []string{"usage", "packages", "balhist"} {
-			if !strings.Contains(seg, `data-cross="`+v+`"`) {
-				t.Errorf("%s 页签条缺少 data-cross=%s", vid, v)
-			}
+	}
+	// 三个子面板都在 view-usage 里（用唯一的 id 锚点确认归属：pkExpiry 与 bhChart 在 usage 之后、modelrules 之前）
+	iUsage := strings.Index(html, `<section class="view" id="view-usage"`)
+	iEnd := strings.Index(html[iUsage:], `</section>`) + iUsage
+	sec := html[iUsage:iEnd]
+	for _, want := range []string{`id="pkExpiry"`, `id="bhChart"`, `id="usStats"`} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("合并后的 #view-usage 里缺少 %q", want)
 		}
 	}
 	for _, want := range []string{
-		"function initCrossTabs() {",
-		"ev.target.closest('button[data-cross]')",
-		"go(v, { push: true });",
+		"function setUsageTab(tab, push) {",
+		"document.querySelectorAll('#view-usage .us-tab-panel')",
+		"if (v === 'packages' || v === 'balhist') { r.params.tab = v; v = 'usage'; }",
+		"if (v === 'packages' || v === 'balhist') { opts.tab = v; v = 'usage'; }",
+		"if (tab === 'packages') loadPackages();",
+		".us-tab-panel[hidden] { display: none; }",
 	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("app.js 缺少 %q", want)
+		where := js
+		if strings.HasPrefix(want, ".us-tab-panel") {
+			where = html
 		}
+		if !strings.Contains(where, want) {
+			t.Errorf("缺少 %q", want)
+		}
+	}
+	if strings.Contains(js, `data-view="packages"`) {
+		t.Error("不该还有指向 packages 的导航接线")
+	}
+	// TITLES 不再登记 packages / balhist
+	if strings.Contains(js, "packages: '积分构成'") || strings.Contains(js, "balhist: '余额趋势'") {
+		t.Error("TITLES 里不该再有 packages / balhist")
 	}
 }
