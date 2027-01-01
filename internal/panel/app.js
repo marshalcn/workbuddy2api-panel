@@ -11465,6 +11465,17 @@ function renderCfgDirty() {
   if (btn && btn.classList) btn.classList.toggle('is-clean', !n);
   const reload = $('btnCfgReload');
   if (reload) reload.title = n ? '放弃修改：重新读取服务端已保存的配置' : '重新读取配置';
+  // 字段旁「· 未保存」小点：给改过的字段所在 .fld/.switch 挂 .dirty
+  try {
+    const form = $('cfgForm');
+    if (form && typeof form.querySelectorAll === 'function') {
+      form.querySelectorAll('.fld, .switch').forEach(w => {
+        const inp = w.querySelector ? w.querySelector('[name]') : null;
+        const on = !!(inp && cfgDirtyFields.has(String(inp.name)));
+        if (w.classList) w.classList.toggle('dirty', on);
+      });
+    }
+  } catch (_) { /* DOM 桩环境忽略 */ }
 }
 function cfgMarkClean() {
   cfgDirtyFields.clear();

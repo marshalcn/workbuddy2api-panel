@@ -885,6 +885,9 @@ details.entry-key-hint > summary { cursor: pointer; color: var(--ink-2); font-si
 details.entry-key-hint[open] > summary { margin-bottom: 6px; }
 /* 没改动时保存按钮保持次色（仍可点：后端幂等，且有测试/脚本直接提交） */
 #btnCfgSave.is-clean { opacity: .72; }
+/* 改过的字段旁标一个「· 未保存」（UI-13）：只在 .fld/.switch 的标题后追加，不动布局 */
+.fld.dirty > .lb::after, .switch.dirty > .lb::after {
+  content: ' · 未保存'; color: var(--warn); font-weight: 500; }
 
 /* ── 弹层 ─────────────────────────────────────────────────────────── */
 .veil { position: fixed; inset: 0; background: rgba(6,8,15,.64); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: none; z-index: var(--z-overlay); }
@@ -1875,6 +1878,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .cmd-ft { padding: 8px 14px; }
 /* 任务中心分区页签（UI-14）：与其它 vtabs 同形，一次只显示一个分区 */
 .tc-tabs { margin-bottom: 14px; }
+.cfg-sub-hd { margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.cfg-sub-hd:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
 .proxy-sub-hd { margin: 12px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .proxy-sub-hd:first-of-type { margin-top: 4px; }
 /* 快捷键帮助（UI-18） */
@@ -3180,8 +3185,9 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
             </div>
           </div>
         <div class="box">
-          <header><h3>主动额度扫描</h3></header>
+          <header><h3>额度扫描与风控连坐 <span class="hint">两个低频保护项合在一块（UI-13）</span></h3><span class="grow"></span><span class="note" id="restrictNote" role="status"></span></header>
           <div class="pad">
+            <h4 class="cfg-sub-hd">主动额度扫描</h4>
             <div class="mb-8 hint" >
               按周期为每条「账号 × 模型」配额线发一个最小请求，撞到额度上限就把该模型记为冷却，
               不必等真实请求撞 429 才发现。这是<b>真计费请求</b>，默认关闭。<br>
@@ -3204,17 +3210,11 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
             <label class="fld"><span class="lb">模型白名单</span>
               <input name="quota_scan_models" placeholder="留空 = 用每个账号近期实测过的模型">
               <span class="hint">逗号分隔。留空时只扫每个账号近期真实用过、且未过期的模型；改动需重启</span></label>
-          </div>
-        </div>
-        <div class="box">
-          <header><h3>风控连坐暂停</h3><span class="grow"></span><span class="note" id="restrictNote" role="status"></span></header>
-          <div class="pad">
+            <h4 class="cfg-sub-hd">风控连坐暂停</h4>
             <div class="inline">
               <button type="button" id="btnRestrictRelease">立即解除暂停</button>
               <span class="hint">11140 连坐暂停期间本域的 chat 请求直接 503；确认这一波已经过去再点此恢复派发。连坐计数与退避倍数会一并归零（下次触发重新从 30 秒起）。</span>
-            </div>
           </div>
-        </div>
         </div>
 
         <div class="cfg-panel" data-cfg-panel="model" hidden>

@@ -16,6 +16,9 @@ func TestConfigPagePolish(t *testing.T) {
 		".cfg-toc { display: flex;", ".cfg-toc[hidden] { display: none; }",
 		".dirty-badge { display: inline-flex;",
 		"#btnCfgSave.is-clean { opacity: .72; }",
+		".fld.dirty > .lb::after, .switch.dirty > .lb::after {",
+		".cfg-sub-hd { margin: 14px 0 8px;",
+		"<h4 class=\"cfg-sub-hd\">主动额度扫描</h4>",
 		"#view-config .box { scroll-margin-top: 72px; }",
 	} {
 		if !strings.Contains(html, want) {
@@ -38,6 +41,7 @@ func TestConfigPagePolish(t *testing.T) {
 		"if (typeof cfgMarkClean === 'function') cfgMarkClean();",
 		"if (typeof cfgRebuildToc === 'function') cfgRebuildToc();",
 		"'[data-cfg-panel]'",
+		"w.classList.toggle('dirty', on)",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js 缺少 %q", want)
@@ -115,5 +119,40 @@ console.log('cfg dirty behavior passed');`
 	}
 	if out, err := exec.Command(node, path, "app.js").CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// TestConfigPanelsAtMostSixBoxes UI-13 验收：每个分组页签的面板内 .box ≤ 6 个。
+// 目前只有 pool 组超了（7 个），靠把「主动额度扫描」与「风控连坐暂停」合成一块解决。
+func TestConfigPanelsAtMostSixBoxes(t *testing.T) {
+	html, _ := readPanelHTMLAndJS(t)
+	a := strings.Index(html, `<form id="cfgForm">`)
+	b := a + strings.Index(html[a:], `</form>`)
+	if a < 0 || b < 0 {
+		t.Fatal("找不到 cfgForm")
+	}
+	seg := html[a:b]
+	re := regexp.MustCompile(`<div class="cfg-panel" data-cfg-panel="([a-z]+)"`)
+	locs := re.FindAllStringSubmatchIndex(seg, -1)
+	for i, loc := range locs {
+		name := seg[loc[2]:loc[3]]
+		end := len(seg)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		panel := seg[loc[0]:end]
+		if n := strings.Count(panel, `<div class="box`); n > 6 {
+			t.Errorf("配置组 %s 有 %d 个 .box（上限 6）", name, n)
+		}
+	}
+	// 合并后的块里两个小节都在、可交互控件的 id 未丢
+	for _, want := range []string{
+		`<h4 class="cfg-sub-hd">风控连坐暂停</h4>`,
+		`id="btnRestrictRelease"`, `id="restrictNote"`,
+		`name="quota_scan_enabled"`, `name="quota_scan_interval_minutes"`,
+	} {
+		if !strings.Contains(seg, want) {
+			t.Errorf("cfgForm 缺少 %q", want)
+		}
 	}
 }
