@@ -11358,6 +11358,32 @@ function syncTblWrapFit() {
   } catch (_) { /* DOM 桩环境忽略 */ }
 })();
 
+/* 任务中心分区页签（UI-14）：视频/3D · 实时 · 成长，一次只显示一个（data-tc-panel）；
+   选中的分区记在本机偏好 tcTab，刷新/重开保持。 */
+(function initTcTabs() {
+  try {
+    const host = $('tcTabs');
+    if (!host) return;
+    const panels = document.querySelectorAll('#view-taskscenter [data-tc-panel]');
+    const show = tab => {
+      panels.forEach(p => { p.hidden = p.dataset.tcPanel !== tab; });
+      host.querySelectorAll('button[data-tc-tab]').forEach(b => {
+        const on = b.dataset.tcTab === tab;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    };
+    host.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-tc-tab]');
+      if (!b) return;
+      show(b.dataset.tcTab);
+      prefSet('tcTab', b.dataset.tcTab);
+    });
+    const saved = prefGet('tcTab');
+    show(['media', 'live', 'growth'].indexOf(saved) >= 0 ? saved : 'media');
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
+
 /* ── 配置页：未保存指示 + 页内锚点目录（UI-13）─────────────────────────
  * 不做初始快照比对：改过哪个字段就记哪个（Set<name>），loadConfig 回填后调
  * cfgMarkClean() 清空；保存成功 / 「放弃修改」都会 loadConfig() → 自动清空。 */

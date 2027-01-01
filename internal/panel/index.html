@@ -1863,6 +1863,8 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .cmd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .cmd-empty { padding: 22px 12px; text-align: center; color: var(--ink-3); font-size: 12.5px; }
 .cmd-ft { padding: 8px 14px; }
+/* 任务中心分区页签（UI-14）：与其它 vtabs 同形，一次只显示一个分区 */
+.tc-tabs { margin-bottom: 14px; }
 /* 快捷键帮助（UI-18） */
 .dlg-help { width: min(460px, 100vw); }
 .kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 12px; font-size: 13px; }
@@ -2317,8 +2319,15 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
     <!-- 任务中心：后台自动任务的进展与待办扫描/队列共用一张卡、一个列表
          （两者都是"某账号的任务进展"，只是来源不同：常驻 jobs vs 一次性队列） -->
     <section class="view" id="view-taskscenter" hidden>
+      <!-- 任务中心三个分区（视频/3D · 实时 · 成长）各自刷新节奏不同，用一个分段控件切换，
+           一次只显示一个，避免同屏三套刷新控件（UI-14）。选择记在本机偏好 tcTab。 -->
+      <span class="vtabs tc-tabs" id="tcTabs" role="tablist" aria-label="任务中心分区">
+        <button type="button" data-tc-tab="media" class="on" role="tab" aria-selected="true">视频 / 3D</button>
+        <button type="button" data-tc-tab="live" role="tab" aria-selected="false">实时任务</button>
+        <button type="button" data-tc-tab="growth" role="tab" aria-selected="false">成长任务</button>
+      </span>
       <!-- 视频 / 3D 异步任务（#18）：台账数据按当前管理凭据可见性返回；入口密钥仅能看到同密钥/同域任务 -->
-      <div class="box" id="entryMediaTasksBox">
+      <div class="box" id="entryMediaTasksBox" data-tc-panel="media">
         <header>
           <h3>视频 / 3D 任务 <span class="hint" id="entryMediaTasksNote">按当前可见性展示 · 显示域与密钥归属 · 不显示密钥原文</span></h3>
           <span class="grow"></span>
@@ -2328,7 +2337,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
       </div>
       <!-- 实时任务：直接向每个账号查任务表，前端定时轮询，不需要任何手动扫描。
            与下面「后台任务 / 扫描待办」互补：那两个都要有人先动一下才有内容。 -->
-      <div class="box">
+      <div class="box" data-tc-panel="live" hidden>
         <header>
           <h3>实时任务 <span class="hint" id="liveSummary"></span></h3>
           <span class="grow"></span>
@@ -2350,7 +2359,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: cent
         <div id="liveList"></div>
       </div>
 
-      <div class="box">
+      <div class="box" data-tc-panel="growth" hidden>
         <header>
           <h3>成长任务 <span class="hint" id="tcSummary"></span></h3>
           <span class="grow"></span>

@@ -238,3 +238,29 @@ func TestHelpShortcuts(t *testing.T) {
 		}
 	}
 }
+
+// TestTaskCenterTabs UI-14：任务中心三分区（视频/3D · 实时 · 成长）用分段页签切换，
+// 一次只显示一个面板块，选择记在本机偏好 tcTab。
+func TestTaskCenterTabs(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		`id="tcTabs"`, `data-tc-tab="media"`, `data-tc-tab="live"`, `data-tc-tab="growth"`,
+		`id="entryMediaTasksBox" data-tc-panel="media"`,
+		`data-tc-panel="live" hidden`, `data-tc-panel="growth" hidden`,
+		".tc-tabs { margin-bottom: 14px; }",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	for _, want := range []string{
+		"function initTcTabs() {",
+		"document.querySelectorAll('#view-taskscenter [data-tc-panel]')",
+		"prefSet('tcTab', b.dataset.tcTab);",
+		"const saved = prefGet('tcTab');",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}
