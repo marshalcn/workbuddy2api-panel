@@ -214,3 +214,27 @@ func TestCommandPaletteContract(t *testing.T) {
 		t.Error("命令面板块里出现了 api( 调用：它只能用已加载数据，不新增后端接口")
 	}
 }
+
+// TestHelpShortcuts UI-18 余下：? 快捷键帮助弹窗（走弹窗基座，输入框里不抢键）。
+func TestHelpShortcuts(t *testing.T) {
+	html, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		`id="helpVeil"`, `id="helpDlgTitle"`, `id="btnHelp"`,
+		`aria-labelledby="helpDlgTitle"`, `.dlg-help { width: min(460px, 100vw); }`,
+		`.kbd-list { display: grid;`, `kbd { display: inline-block;`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html 缺少 %q", want)
+		}
+	}
+	for _, want := range []string{
+		"function openHelpDlg() {",
+		"if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;",
+		"t.isContentEditable",
+		"openVeil('helpVeil')",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}

@@ -1696,11 +1696,15 @@ if ($('navUpdate')) $('navUpdate').onclick = () => {
 // overviewSig 上一次渲染用的账号+锁池快照（JSON 文本）。轮询每 5 秒一次，内容没变时
 // 跳过表格重渲染：重建 innerHTML 会丢掉行内焦点与悬停，29 个号就是每 5 秒抖一次。
 let overviewSig = '';
+/* 轮询连接状态（UI-19）：连续失败到第 3 次才提示一次（偶发抖动不打扰），恢复时再报一次。 */
+let ovFailStreak = 0;
 
 async function loadOverview(quiet) {
   try {
     const d = await api('overview');
     overviewData = d;
+    if (ovFailStreak >= 3) toast('与面板的连接已恢复', 'ok');
+    ovFailStreak = 0;
     if (d.proxy_pool) proxyData = d.proxy_pool;
     // 应用服务端透出的自动刷新间隔（首轮 overview 之后即生效；后续不变则不重建表）。
     if (d.poll_interval_sec !== undefined && d.poll_interval_sec !== null) {
@@ -1785,7 +1789,18 @@ async function loadOverview(quiet) {
   } catch (e) {
     // 轮询（quiet）时也留痕：渲染异常被静默吞掉的表现就是「统计正常、表格空白」
     console.error('[panel] 首页刷新失败', e);
-    if (!quiet) toast(e.message, 'err');
+    if (quiet) {
+      ovFailStreak++;
+      if (ovFailStreak === 3) {
+        const p = $('navPulse');
+        if (p) p.className = 'pulse bad';
+        const ns = $('navState');
+        if (ns && ns.textContent !== '连接中断') ns.textContent = '连接中断';
+        toast('与面板的连接中断，正在重试…', 'err');
+      }
+    } else {
+      toast(e.message, 'err');
+    }
   }
 }
 
@@ -11302,6 +11317,22 @@ if ($('acClient')) $('acClient').onchange = () => genAgentConfig();
 pkBindRealm();
 pkBindExpiry();
 
+/* 首次加载骨架屏（UI-19）：overview 300ms 内没回来且 tbody 还是空的，先铺 5 行骨架；
+   数据/空态一到就被 renderAccounts 顶掉。只做账号表——首屏最显眼、行数最多。 */
+(function initAccSkeleton() {
+  try {
+    const tb = $('accBody');
+    if (!tb) return;
+    setTimeout(() => {
+      if (overviewSig) return;
+      if (String(tb.innerHTML || '').trim()) return;
+      const rows = Array.from({ length: 5 }, () =>
+        '<tr aria-hidden="true"><td colspan="10"><span class="sk sk-row"></span></td></tr>').join('');
+      setHTML(tb, rows);
+    }, 300);
+  } catch (_) { /* DOM 桩环境忽略 */ }
+})();
+
 /* 表头贴顶（UI-16）：表格放得下时给 .tbl-wrap/.dt-wrap 加 .fit 放开 overflow，
    让 thead sticky 贴到视口顶；放不下时保留横滚（sticky 退化为不贴）。
    overflow 切换不改变布局宽度，所以 scrollWidth<=clientWidth 的判定是稳定的。 */
@@ -11576,5 +11607,19 @@ function openCommandPalette() {
       e.preventDefault();
       if (topVeil() === veil) closeVeil(veil); else openCommandPalette();
     });
+    // ? 打开快捷键帮助（输入框/下拉里打字时不抢）
+    if ($('btnHelp')) $('btnHelp').onclick = () => openHelpDlg();
+    addEventListener('keydown', e => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target || {};
+      const tag = String(t.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      e.preventDefault();
+      if (topVeil() === $('helpVeil')) closeVeil('helpVeil'); else openHelpDlg();
+    });
   } catch (e) { /* 无完整 DOM 的环境（单测桩）忽略 */ }
 })();
+function openHelpDlg() {
+  if (topVeil() === $('helpVeil')) return;
+  openVeil('helpVeil');
+}

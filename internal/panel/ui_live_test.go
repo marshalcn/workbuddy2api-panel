@@ -49,3 +49,25 @@ func TestLiveFeedbackContracts(t *testing.T) {
 		t.Error("UI-11 之后 anyFrozen（with-probe 遗留）应已删除")
 	}
 }
+
+// TestLiveFeedbackSkeletonAndFailure UI-19 余下两项：
+// 冷加载 ≥300ms 才铺账号表骨架（快请求不闪）；轮询连续失败 3 次提示一次并标「连接中断」，
+// 恢复时再报一次、计数清零。
+func TestLiveFeedbackSkeletonAndFailure(t *testing.T) {
+	_, js := readPanelHTMLAndJS(t)
+	for _, want := range []string{
+		"function initAccSkeleton() {",
+		"<span class=\"sk sk-row\"></span>",
+		"}, 300);",
+		"if (overviewSig) return;",
+		"let ovFailStreak = 0;",
+		"if (ovFailStreak >= 3) toast('与面板的连接已恢复', 'ok');",
+		"if (ovFailStreak === 3) {",
+		"toast('与面板的连接中断，正在重试…', 'err');",
+		"const ns = $('navState');",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js 缺少 %q", want)
+		}
+	}
+}

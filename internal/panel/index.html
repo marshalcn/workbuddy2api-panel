@@ -1863,6 +1863,15 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 .cmd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .cmd-empty { padding: 22px 12px; text-align: center; color: var(--ink-3); font-size: 12.5px; }
 .cmd-ft { padding: 8px 14px; }
+/* 快捷键帮助（UI-18） */
+.dlg-help { width: min(460px, 100vw); }
+.kbd-list { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 12px; font-size: 13px; }
+.kbd-list dt { white-space: nowrap; color: var(--ink-2); }
+.kbd-list dd { margin: 0; color: var(--ink-3); }
+kbd { display: inline-block; min-width: 20px; padding: 1px 6px; text-align: center;
+  font-family: var(--mono); font-size: 11.5px; color: var(--ink);
+  background: var(--surface-2); border: 1px solid var(--line); border-bottom-width: 2px;
+  border-radius: 5px; }
 
 /* ── 组件基座（UI-04）：.glass / .toolbar / .dt / .empty / .sk ──────────
    后续逐页改造消费这些类；旧的 .box/.fbar/.acc 在过渡期保留（既有测试钉住了它们）。 */
@@ -2016,6 +2025,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
          target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.37.07.5-.16.5-.36v-1.27c-2.08.45-2.52-1-2.52-1-.34-.87-.83-1.1-.83-1.1-.68-.46.05-.45.05-.45.75.05 1.14.77 1.14.77.67 1.15 1.76.82 2.19.63.07-.49.26-.82.47-1.01-1.66-.19-3.4-.83-3.4-3.7 0-.82.29-1.49.77-2.01-.08-.19-.34-.95.07-1.98 0 0 .63-.2 2.05.77a7.1 7.1 0 0 1 3.74 0c1.42-.97 2.04-.77 2.04-.77.41 1.03.15 1.79.08 1.98.48.52.77 1.19.77 2.01 0 2.88-1.75 3.51-3.41 3.7.27.23.51.68.51 1.38v2.04c0 .2.13.44.51.36A7.5 7.5 0 0 0 8 .5z"/></svg>
       </a>
+      <button class="icon ghost" id="btnHelp" title="快捷键（?）" aria-label="快捷键帮助">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.7.6-.7 1.1"/><circle cx="8" cy="11.3" r=".6" fill="currentColor" stroke="none"/></svg>
+      </button>
       <button class="icon ghost" id="btnCmd" title="命令面板（Ctrl/⌘ K）" aria-label="打开命令面板">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg>
       </button>
@@ -3790,6 +3802,24 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
     <footer class="cmd-ft">
       <span class="hint">↑↓ 选择 · Enter 执行 · Esc 关闭</span>
     </footer>
+  </div>
+</div>
+
+<!-- 快捷键帮助（UI-18）：? 键或顶栏按钮打开；走弹窗基座（Esc/遮罩关闭） -->
+<div class="veil" id="helpVeil">
+  <div class="dlg dlg-help" role="dialog" aria-modal="true" aria-labelledby="helpDlgTitle">
+    <header><h3 id="helpDlgTitle">快捷键</h3></header>
+    <div class="body">
+      <dl class="kbd-list">
+        <dt><kbd>/</kbd></dt><dd>聚焦左侧导航搜索</dd>
+        <dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd></dt><dd>命令面板：跳转页面、执行动作、搜账号或模型</dd>
+        <dt><kbd>?</kbd></dt><dd>打开本帮助</dd>
+        <dt><kbd>Esc</kbd></dt><dd>关闭弹窗 / 抽屉 / 弹出菜单，清空导航搜索</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>命令面板与行内「⋯」菜单里移动选择</dd>
+        <dt><kbd>Enter</kbd></dt><dd>执行选中项 / 在导航搜索里跳到第一个匹配</dd>
+      </dl>
+      <p class="hint mb-8">在输入框内按 <kbd>?</kbd> 不会触发帮助。</p>
+    </div>
   </div>
 </div>
 
